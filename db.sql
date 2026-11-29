@@ -1,15 +1,21 @@
+-- ============================================================
+-- SCHEMA DATABASE SUPABASE UNTUK IBC DINING (MANAJEMEN PELANGGAN & RESERVASI)
+-- ============================================================
 
+-- 1. TABEL USERS (PELANGGAN & AKUN)
 CREATE TABLE IF NOT EXISTS users (
     id_user SERIAL PRIMARY KEY,
     nama VARCHAR(100) NOT NULL,
     email VARCHAR(100) UNIQUE NOT NULL,
     password VARCHAR(255) NOT NULL,
     no_telp VARCHAR(20),
+    foto TEXT,
     role VARCHAR(20) DEFAULT 'Pelanggan' CHECK (role IN ('Pelanggan', 'Staff', 'Resepsionis', 'Admin')),
     is_blocked BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 2. TABEL CABANG
 CREATE TABLE IF NOT EXISTS cabang (
     id_cabang SERIAL PRIMARY KEY,
     nama_cabang VARCHAR(100) NOT NULL,
@@ -19,6 +25,7 @@ CREATE TABLE IF NOT EXISTS cabang (
     jam_tutup TIME DEFAULT '22:00:00'
 );
 
+-- 3. TABEL MEJA
 CREATE TABLE IF NOT EXISTS meja (
     id_meja SERIAL PRIMARY KEY,
     id_cabang INT NOT NULL REFERENCES cabang(id_cabang) ON DELETE CASCADE,
@@ -28,6 +35,7 @@ CREATE TABLE IF NOT EXISTS meja (
     status_meja VARCHAR(20) DEFAULT 'Tersedia' CHECK (status_meja IN ('Tersedia', 'Terisi', 'Dipesan'))
 );
 
+-- 4. TABEL RUANGAN
 CREATE TABLE IF NOT EXISTS ruangan (
     id_ruangan SERIAL PRIMARY KEY,
     id_cabang INT NOT NULL REFERENCES cabang(id_cabang) ON DELETE CASCADE,
@@ -39,6 +47,7 @@ CREATE TABLE IF NOT EXISTS ruangan (
     status_ruangan VARCHAR(20) DEFAULT 'Tersedia' CHECK (status_ruangan IN ('Tersedia', 'Ditutup'))
 );
 
+-- 5. TABEL MENU
 CREATE TABLE IF NOT EXISTS menu (
     id_menu SERIAL PRIMARY KEY,
     id_cabang INT REFERENCES cabang(id_cabang) ON DELETE CASCADE,
@@ -51,6 +60,7 @@ CREATE TABLE IF NOT EXISTS menu (
     status VARCHAR(20) DEFAULT 'Tersedia' CHECK (status IN ('Tersedia', 'Habis'))
 );
 
+-- 6. TABEL PAKET RESERVASI
 CREATE TABLE IF NOT EXISTS paket_reservasi (
     id_paket SERIAL PRIMARY KEY,
     id_cabang INT REFERENCES cabang(id_cabang) ON DELETE CASCADE,
@@ -59,6 +69,7 @@ CREATE TABLE IF NOT EXISTS paket_reservasi (
     harga_per_pax INT NOT NULL CHECK (harga_per_pax >= 0)
 );
 
+-- 7. TABEL RESERVASI
 CREATE TABLE IF NOT EXISTS reservasi (
     id_reservasi SERIAL PRIMARY KEY,
     kode_reservasi VARCHAR(30) UNIQUE NOT NULL,
@@ -88,6 +99,7 @@ CREATE TABLE IF NOT EXISTS reservasi (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 8. TABEL KERANJANG
 CREATE TABLE IF NOT EXISTS keranjang (
     id_keranjang SERIAL PRIMARY KEY,
     id_user INT NOT NULL REFERENCES users(id_user) ON DELETE CASCADE,
@@ -97,6 +109,7 @@ CREATE TABLE IF NOT EXISTS keranjang (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 9. TABEL PICKUP
 CREATE TABLE IF NOT EXISTS pickup (
     id_pickup SERIAL PRIMARY KEY,
     kode_pesanan VARCHAR(30) UNIQUE NOT NULL,
@@ -117,6 +130,7 @@ CREATE TABLE IF NOT EXISTS pickup (
     )
 );
 
+-- 10. TABEL DETAIL PICKUP
 CREATE TABLE IF NOT EXISTS detail_pickup (
     id_detail_pickup SERIAL PRIMARY KEY,
     id_pickup INT NOT NULL REFERENCES pickup(id_pickup) ON DELETE CASCADE,
@@ -127,6 +141,7 @@ CREATE TABLE IF NOT EXISTS detail_pickup (
     catatan VARCHAR(100) DEFAULT ''
 );
 
+-- 11. TABEL PEMBAYARAN
 CREATE TABLE IF NOT EXISTS pembayaran (
     id_pembayaran SERIAL PRIMARY KEY,
     id_reservasi INT REFERENCES reservasi(id_reservasi) ON DELETE CASCADE,
@@ -143,6 +158,10 @@ CREATE TABLE IF NOT EXISTS pembayaran (
         (id_reservasi IS NULL AND id_pickup IS NOT NULL)
     )
 );
+
+-- ============================================================
+-- SEED DATA CONTOH UNTUK SUPABASE
+-- ============================================================
 
 INSERT INTO cabang (nama_cabang, alamat_cabang, no_telp_cabang)
 VALUES
@@ -187,11 +206,20 @@ VALUES
 ('RSV-002', 2, 2, 'Private', CURRENT_DATE + INTERVAL '1 day', '19:30:00', 2, 'Menunggu DP')
 ON CONFLICT DO NOTHING;
 
+-- ============================================================
+-- HAK AKSES & PERMISSION SUPABASE (SOLUSI PERMISSION DENIED)
+-- ============================================================
+
+-- Tambahkan kolom foto ke tabel users (jika belum ada)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS foto TEXT;
+
+-- Memberikan Hak Akses ke Role Anonim & Authenticated
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
 
+-- Mematikan RLS (Row Level Security) agar tabel bisa diakses/dibaca oleh aplikasi
 ALTER TABLE users DISABLE ROW LEVEL SECURITY;
 ALTER TABLE cabang DISABLE ROW LEVEL SECURITY;
 ALTER TABLE meja DISABLE ROW LEVEL SECURITY;

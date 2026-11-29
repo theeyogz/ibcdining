@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../common.dart';
+import '../services/supabase_service.dart';
 import 'admin_screens.dart';
 import 'main_screen.dart';
-
-// ==========================================
-// VALIDASI DAN AKSES: AuthGate, Login, Register
-// ==========================================
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -22,35 +19,111 @@ class _AuthGateState extends State<AuthGate> {
   AdminAccount? _currentAdmin;
   bool _showRegister = false;
 
-  void _register(DemoUser user) {
+  Future<void> _register(DemoUser user) async {
+    // 1. Coba daftarkan ke database Supabase
+    if (SupabaseService.isInitialized) {
+      try {
+        await SupabaseService.registerUser(
+          nama: user.name,
+          email: user.email,
+          password: user.password,
+        );
+      } catch (e) {
+        debugPrint('[AuthGate] Gagal register ke Supabase: $e');
+        rethrow;
+      }
+    }
+
+    // 2. Simpan di memori lokal sebagai registrasi sukses
     setState(() {
       _registeredUser = user;
       _showRegister = false;
     });
   }
 
-  bool _login(String email, String password) {
-    // Akun admin (sementara dicek di aplikasi, nanti diganti pengecekan database).
-    final admin = findAdminAccount(email, password);
-    if (admin != null) {
-      setState(() => _currentAdmin = admin);
-      return true;
+  Future<String?> _login(String email, String password) async {
+    final cleanEmail = email.trim().toLowerCase();
+
+    // 1. Cek Akun Admin Hardcoded (Demo Offline)
+    final adminDemo = findAdminAccount(cleanEmail, password);
+    if (adminDemo != null) {
+      setState(() => _currentAdmin = adminDemo);
+      return null; // sukses
     }
 
+    // 2. Cek Akun via Supabase Database (Jika Terhubung)
+    if (SupabaseService.isInitialized) {
+      try {
+        final userData = await SupabaseService.loginUser(
+          email: cleanEmail,
+          password: password,
+        );
+
+        if (userData != null) {
+          final String role = (userData['role'] ?? 'Pelanggan').toString();
+          final String nama = userData['nama']?.toString() ?? 'Pengguna';
+
+          // Routing Berdasarkan Role (Pelanggan, Admin, Resepsionis)
+          if (role == 'Admin') {
+            // Role Admin Pusat
+            setState(() {
+              _currentAdmin = AdminAccount(
+                email: cleanEmail,
+                password: password,
+                role: AdminRole.pusat,
+              );
+            });
+            return null; // sukses
+          } else if (role == 'Resepsionis' || role == 'Staff') {
+            // Role Admin Cabang / Resepsionis
+            setState(() {
+              _currentAdmin = AdminAccount(
+                email: cleanEmail,
+                password: password,
+                role: AdminRole.cabang,
+                branch: 'IBC Jemursari-Surabaya',
+              );
+            });
+            return null; // sukses
+          } else {
+            // Role Pelanggan
+            final loggedInUser = DemoUser(
+              name: nama,
+              email: cleanEmail,
+              password: password,
+            );
+            setState(() {
+              _currentUser = loggedInUser;
+              _isLoggedIn = true;
+              cartController.customerName = nama;
+            });
+            return null; // sukses
+          }
+        }
+      } catch (e) {
+        final errStr = e.toString();
+        if (errStr.contains('AKUN_DIBLOKIR')) {
+          return 'Akun Anda telah diblokir oleh Admin. Silakan hubungi customer service.';
+        } else {
+          debugPrint('Error Supabase Login: $e');
+        }
+      }
+    }
+
+    // 3. Fallback Cek Akun Demo Lokal
     final user = _registeredUser;
-
-    if (user == null ||
-        user.email.toLowerCase() != email.trim().toLowerCase() ||
-        user.password != password) {
-      return false;
+    if (user != null &&
+        user.email.toLowerCase() == cleanEmail &&
+        user.password == password) {
+      setState(() {
+        _currentUser = user;
+        _isLoggedIn = true;
+        cartController.customerName = user.name;
+      });
+      return null; // sukses
     }
 
-    setState(() {
-      _currentUser = user;
-      _isLoggedIn = true;
-      cartController.customerName = user.name;
-    });
-    return true;
+    return 'Email atau kata sandi belum sesuai. Periksa kembali akun Anda.';
   }
 
   void _logout() {
@@ -96,7 +169,7 @@ class _AuthGateState extends State<AuthGate> {
 
 class LoginView extends StatefulWidget {
   final DemoUser? registeredUser;
-  final bool Function(String email, String password) onLogin;
+  final Future<String?> Function(String email, String password) onLogin;
   final VoidCallback onGoToRegister;
 
   const LoginView({
@@ -115,6 +188,7 @@ class _LoginViewState extends State<LoginView> {
   late final TextEditingController _emailController;
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _isLoading = false;
 
   @override
   void initState() {
@@ -131,24 +205,28 @@ class _LoginViewState extends State<LoginView> {
     super.dispose();
   }
 
-  void _submitLogin() {
+  Future<void> _submitLogin() async {
     FocusScope.of(context).unfocus();
 
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final success = widget.onLogin(
+    setState(() => _isLoading = true);
+
+    final errorMsg = await widget.onLogin(
       _emailController.text.trim(),
       _passwordController.text,
     );
 
-    if (!success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Email atau kata sandi belum sesuai. Periksa kembali akun Anda.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+    if (mounted) {
+      setState(() => _isLoading = false);
+      if (errorMsg != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errorMsg),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
     }
   }
 
@@ -235,7 +313,7 @@ class _LoginViewState extends State<LoginView> {
                             ? Icons.visibility_outlined
                             : Icons.visibility_off_outlined),
                         onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
+                            () => _obscurePassword = !_obscurePassword),
                       ),
                       filled: true,
                       fillColor: Colors.white,
@@ -260,16 +338,23 @@ class _LoginViewState extends State<LoginView> {
                   SizedBox(
                     height: 52,
                     child: ElevatedButton(
-                      onPressed: _submitLogin,
+                      onPressed: _isLoading ? null : _submitLogin,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: primaryColor,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12)),
                       ),
-                      child: const Text('Masuk',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold)),
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                  color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Text('Masuk',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -298,7 +383,7 @@ class _LoginViewState extends State<LoginView> {
 }
 
 class RegisterView extends StatefulWidget {
-  final ValueChanged<DemoUser> onRegister;
+  final Future<void> Function(DemoUser) onRegister;
   final VoidCallback onBackToLogin;
 
   const RegisterView({
@@ -319,6 +404,7 @@ class _RegisterViewState extends State<RegisterView> {
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -329,25 +415,43 @@ class _RegisterViewState extends State<RegisterView> {
     super.dispose();
   }
 
-  void _submitRegister() {
+  Future<void> _submitRegister() async {
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    widget.onRegister(
-      DemoUser(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      ),
-    );
+    setState(() => _isLoading = true);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-            'Pendaftaran berhasil. Silakan masuk menggunakan akun Anda.'),
-        backgroundColor: Color(0xFF19352B),
-      ),
-    );
+    try {
+      await widget.onRegister(
+        DemoUser(
+          name: _nameController.text.trim(),
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        ),
+      );
+
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Pendaftaran berhasil. Silakan masuk menggunakan akun Anda.'),
+            backgroundColor: Color(0xFF19352B),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        final msg = e.toString().replaceAll('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
   }
 
   InputDecoration _decoration(String hint, IconData icon, {Widget? suffix}) {
@@ -408,7 +512,7 @@ class _RegisterViewState extends State<RegisterView> {
                     decoration: _decoration(
                         'Masukkan nama lengkap', Icons.person_outline),
                     validator: (value) => (value == null ||
-                        value.trim().isEmpty)
+                            value.trim().isEmpty)
                         ? 'Nama wajib diisi'
                         : null,
                   ),
@@ -420,7 +524,7 @@ class _RegisterViewState extends State<RegisterView> {
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     decoration:
-                    _decoration('Masukkan email', Icons.email_outlined),
+                        _decoration('Masukkan email', Icons.email_outlined),
                     validator: (value) {
                       final email = value?.trim() ?? '';
                       if (email.isEmpty) return 'Email wajib diisi';
@@ -443,7 +547,7 @@ class _RegisterViewState extends State<RegisterView> {
                       Icons.lock_outline,
                       suffix: IconButton(
                         onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
+                            () => _obscurePassword = !_obscurePassword),
                         icon: Icon(_obscurePassword
                             ? Icons.visibility_outlined
                             : Icons.visibility_off_outlined),
@@ -471,8 +575,8 @@ class _RegisterViewState extends State<RegisterView> {
                       Icons.lock_outline,
                       suffix: IconButton(
                         onPressed: () => setState(() =>
-                        _obscureConfirmPassword =
-                        !_obscureConfirmPassword),
+                            _obscureConfirmPassword =
+                                !_obscureConfirmPassword),
                         icon: Icon(_obscureConfirmPassword
                             ? Icons.visibility_outlined
                             : Icons.visibility_off_outlined),
@@ -492,16 +596,23 @@ class _RegisterViewState extends State<RegisterView> {
                   SizedBox(
                     height: 52,
                     child: ElevatedButton(
-                      onPressed: _submitRegister,
+                      onPressed: _isLoading ? null : _submitRegister,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: green,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12)),
                       ),
-                      child: const Text('Daftar',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold)),
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                  color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Text('Daftar',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   const SizedBox(height: 12),

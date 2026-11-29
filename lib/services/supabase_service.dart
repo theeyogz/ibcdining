@@ -1,14 +1,23 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../screens/admin_pelanggan_page.dart';
 
 class SupabaseService {
-  // URL dan Publishable Key dari Supabase Dashboard
+
   static const String supabaseUrl = 'https://ccwebohsqgaumvlkeyfs.supabase.co';
   static const String supabaseAnonKey = 'sb_publishable_VMaU8jNrRuZzPI1B7cEUsw_1O6gOTpC';
 
   static bool _isInitialized = false;
   static bool get isInitialized => _isInitialized;
+
+  /// Helper untuk merubah password plain text menjadi Hash SHA-256
+  static String hashPassword(String password) {
+    final bytes = utf8.encode(password);
+    return sha256.convert(bytes).toString();
+  }
 
   /// Inisialisasi Supabase SDK
   static Future<void> init({String? url, String? anonKey}) async {
@@ -37,9 +46,156 @@ class SupabaseService {
 
   static SupabaseClient get client => Supabase.instance.client;
 
-  // ==========================================
+  // AUTENTIKASI (LOGIN & REGISTER)
+
+  /// Registrasi pengguna baru ke Supabase tabel `users`
+  static Future<void> registerUser({
+    required String nama,
+    required String email,
+    required String password,
+    String? noTelp,
+  }) async {
+    if (!isInitialized) {
+      throw Exception('Supabase belum dikonfigurasi.');
+    }
+
+    final cleanEmail = email.trim().toLowerCase();
+    final hashedPassword = hashPassword(password);
+
+    final existing = await client
+        .from('users')
+        .select('id_user')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+
+    if (existing != null) {
+      throw Exception('Email $cleanEmail sudah terdaftar. Silakan gunakan email lain atau masuk.');
+    }
+
+    await client.from('users').insert({
+      'nama': nama.trim(),
+      'email': cleanEmail,
+      'password': hashedPassword,
+      'no_telp': noTelp ?? '-',
+      'role': 'Pelanggan',
+      'is_blocked': false,
+    });
+  }
+
+  /// Login pengguna dengan mengecek email & password di Supabase tabel `users`
+  static Future<Map<String, dynamic>?> loginUser({
+    required String email,
+    required String password,
+  }) async {
+    if (!isInitialized) return null;
+
+    final cleanEmail = email.trim().toLowerCase();
+    final hashedPassword = hashPassword(password);
+
+    var response = await client
+        .from('users')
+        .select()
+        .eq('email', cleanEmail)
+        .eq('password', hashedPassword)
+        .maybeSingle();
+
+    response ??= await client
+        .from('users')
+        .select()
+        .eq('email', cleanEmail)
+        .eq('password', password)
+        .maybeSingle();
+
+    if (response == null) return null;
+
+    if (response['is_blocked'] == true) {
+      throw Exception('AKUN_DIBLOKIR');
+    }
+
+    return response;
+  }
+
+  // MANAJEMEN PROFIL & UPLOAD FOTO USER
+
+  /// Fetch profil user berdasarkan email
+  static Future<Map<String, dynamic>?> fetchUserProfile(String email) async {
+    if (!isInitialized) return null;
+    final cleanEmail = email.trim().toLowerCase();
+    try {
+      final res = await client
+          .from('users')
+          .select('id_user, nama, email, no_telp, foto')
+          .eq('email', cleanEmail)
+          .maybeSingle();
+      return res;
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchUserProfile: $e');
+      return null;
+    }
+  }
+
+  /// Upload foto profil ke Supabase Storage (Bucket 'avatars') & Update URL ke DB
+  static Future<String?> uploadProfilePicture({
+    required String email,
+    required XFile imageFile,
+  }) async {
+    if (!isInitialized) return null;
+
+    try {
+      final cleanEmail = email.trim().toLowerCase();
+      final bytes = await imageFile.readAsBytes();
+      final ext = imageFile.name.split('.').last;
+      final fileName = 'profile_${cleanEmail.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}.$ext';
+
+      // 1. Upload ke Storage Bucket 'avatars'
+      await client.storage.from('avatars').uploadBinary(
+            fileName,
+            bytes,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
+          );
+
+      // 2. Ambil Public URL foto
+      final String publicUrl = client.storage.from('avatars').getPublicUrl(fileName);
+
+      // 3. Update URL foto di tabel users
+      await client
+          .from('users')
+          .update({'foto': publicUrl})
+          .eq('email', cleanEmail);
+
+      return publicUrl;
+    } catch (e) {
+      debugPrint('[SupabaseService] Error uploadProfilePicture: $e');
+      rethrow;
+    }
+  }
+
+  /// Update data profil user (Nama & Foto) di database
+  static Future<void> updateUserProfile({
+    required String email,
+    required String newName,
+    String? newFotoUrl,
+  }) async {
+    if (!isInitialized) return;
+
+    final cleanEmail = email.trim().toLowerCase();
+    final updateData = <String, dynamic>{
+      'nama': newName.trim(),
+    };
+    if (newFotoUrl != null) {
+      updateData['foto'] = newFotoUrl;
+    }
+
+    await client
+        .from('users')
+        .update(updateData)
+        .eq('email', cleanEmail);
+  }
+
   // MANAJEMEN PELANGGAN (ADMIN)
-  // ==========================================
 
   /// Fetch seluruh data pelanggan dari tabel `users`, beserta riwayat `pickup` & `reservasi`
   static Future<List<AdminCustomer>> fetchAdminCustomers() async {
@@ -55,6 +211,7 @@ class SupabaseService {
             nama,
             email,
             no_telp,
+            foto,
             role,
             is_blocked,
             created_at,
@@ -87,7 +244,6 @@ class SupabaseService {
       return data.map((json) {
         final Map<String, dynamic> row = json as Map<String, dynamic>;
 
-        // Parse list riwayat pesanan (pickup)
         final List<dynamic> pickupRaw = row['pickup'] as List<dynamic>? ?? [];
         final riwayatPesanan = pickupRaw.map((p) {
           final pMap = p as Map<String, dynamic>;
@@ -119,7 +275,6 @@ class SupabaseService {
           );
         }).toList();
 
-        // Parse list riwayat reservasi
         final List<dynamic> rsvRaw = row['reservasi'] as List<dynamic>? ?? [];
         final riwayatReservasi = rsvRaw.map((r) {
           final rMap = r as Map<String, dynamic>;
@@ -138,7 +293,6 @@ class SupabaseService {
           );
         }).toList();
 
-        // Parse tgl daftar user
         final rawCreatedAt = row['created_at']?.toString() ?? '';
         String tglDaftar = rawCreatedAt;
         if (rawCreatedAt.isNotEmpty) {

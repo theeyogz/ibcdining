@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../common.dart';
+import '../services/supabase_service.dart';
 import 'cart_screens.dart';
-
-// ==========================================
-// HALAMAN PROFIL
-// ==========================================
 
 class ProfileView extends StatefulWidget {
   static const Color primaryColor = Color(0xFF19352B);
@@ -26,12 +24,35 @@ class ProfileView extends StatefulWidget {
 class _ProfileViewState extends State<ProfileView> {
   late String _userName;
   late String _userEmail;
+  String? _userPhotoUrl;
 
   @override
   void initState() {
     super.initState();
     _userName = widget.user.name;
     _userEmail = widget.user.email;
+    _loadUserProfile();
+  }
+
+  Future<void> _loadUserProfile() async {
+    if (!SupabaseService.isInitialized) return;
+
+    try {
+      final profile = await SupabaseService.fetchUserProfile(_userEmail);
+      if (profile != null && mounted) {
+        setState(() {
+          if (profile['nama'] != null && profile['nama'].toString().isNotEmpty) {
+            _userName = profile['nama'].toString();
+            widget.user.name = _userName;
+          }
+          if (profile['foto'] != null && profile['foto'].toString().isNotEmpty) {
+            _userPhotoUrl = profile['foto'].toString();
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading user profile: $e');
+    }
   }
 
   void _confirmLogout(BuildContext context) {
@@ -41,7 +62,7 @@ class _ProfileViewState extends State<ProfileView> {
         return AlertDialog(
           title: const Text('Keluar dari akun?'),
           content:
-          const Text('Apakah Anda yakin ingin keluar dari IBC Dining?'),
+              const Text('Apakah Anda yakin ingin keluar dari IBC Dining?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -71,13 +92,17 @@ class _ProfileViewState extends State<ProfileView> {
       builder: (context) => EditProfileView(
         initialName: _userName,
         initialEmail: _userEmail,
-        onSave: (newName) {
+        initialPhotoUrl: _userPhotoUrl,
+        onSave: (newName, newPhotoUrl) {
           final cleanedName = newName.trim();
           if (cleanedName.isEmpty) return;
           setState(() {
             _userName = cleanedName;
             widget.user.name = cleanedName;
             cartController.customerName = cleanedName;
+            if (newPhotoUrl != null) {
+              _userPhotoUrl = newPhotoUrl;
+            }
           });
         },
       ),
@@ -109,18 +134,27 @@ class _ProfileViewState extends State<ProfileView> {
           const SizedBox(height: 20),
           Row(
             children: [
+              // Avatar Foto Profil User
               Container(
-                width: 48,
-                height: 48,
+                width: 56,
+                height: 56,
                 decoration: BoxDecoration(
                   color: const Color(0xFFE7ECE8),
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFD7DED9)),
+                  border: Border.all(color: const Color(0xFFD7DED9), width: 2),
+                  image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
+                      ? DecorationImage(
+                          image: NetworkImage(_userPhotoUrl!),
+                          fit: BoxFit.cover,
+                        )
+                      : null,
                 ),
-                child: const Icon(Icons.person_outline,
-                    color: ProfileView.primaryColor, size: 24),
+                child: (_userPhotoUrl == null || _userPhotoUrl!.isEmpty)
+                    ? const Icon(Icons.person_outline,
+                        color: ProfileView.primaryColor, size: 28)
+                    : null,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -131,7 +165,7 @@ class _ProfileViewState extends State<ProfileView> {
                     Text(
                       _userName,
                       style: const TextStyle(
-                        fontSize: 15,
+                        fontSize: 16,
                         fontWeight: FontWeight.w600,
                         color: ProfileView.primaryColor,
                       ),
@@ -139,7 +173,7 @@ class _ProfileViewState extends State<ProfileView> {
                     const SizedBox(height: 2),
                     Text(_userEmail,
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey.shade600)),
+                            fontSize: 12, color: Colors.grey.shade600)),
                   ],
                 ),
               ),
@@ -152,9 +186,9 @@ class _ProfileViewState extends State<ProfileView> {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10)),
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   textStyle: const TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w600),
+                      fontSize: 11, fontWeight: FontWeight.w600),
                 ),
                 child: const Text('Edit Profil'),
               ),
@@ -210,7 +244,7 @@ class _ProfileViewState extends State<ProfileView> {
                 SizedBox(width: 10),
                 Text('Keluar dari Akun',
                     style:
-                    TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
@@ -294,7 +328,7 @@ class OrderHistoryView extends StatelessWidget {
                   return ListView.separated(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                     itemCount: orders.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
                       final order = orders[index];
                       return Material(
@@ -334,7 +368,7 @@ class OrderHistoryView extends StatelessWidget {
                                       decoration: BoxDecoration(
                                         color: const Color(0xFFE8EEE9),
                                         borderRadius:
-                                        BorderRadius.circular(20),
+                                            BorderRadius.circular(20),
                                       ),
                                       child: Text(
                                         order.status.label,
@@ -349,53 +383,8 @@ class OrderHistoryView extends StatelessWidget {
                                 const SizedBox(height: 12),
                                 Text(fmtDateTime(order.createdAt),
                                     style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         color: Colors.grey.shade600)),
-                                const SizedBox(height: 8),
-                                Text(
-                                  order.items
-                                      .map((item) =>
-                                  '${item.quantity}x ${item.menu.name}')
-                                      .join(', '),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 13, color: Colors.black87),
-                                ),
-                                const SizedBox(height: 12),
-                                const Divider(height: 1, color: kBorder),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                        children: [
-                                          Text(order.branch,
-                                              style: const TextStyle(
-                                                  fontSize: 11,
-                                                  color: kMuted)),
-                                          const SizedBox(height: 3),
-                                          Text('${order.totalItems} item',
-                                              style: const TextStyle(
-                                                  fontSize: 11,
-                                                  color: kMuted)),
-                                        ],
-                                      ),
-                                    ),
-                                    Text(
-                                      rupiah(order.total),
-                                      style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: kGreen),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    const Icon(Icons.chevron_right,
-                                        color: kMuted),
-                                  ],
-                                ),
                               ],
                             ),
                           ),
@@ -420,12 +409,14 @@ class OrderHistoryView extends StatelessWidget {
 class EditProfileView extends StatefulWidget {
   final String initialName;
   final String initialEmail;
-  final ValueChanged<String> onSave;
+  final String? initialPhotoUrl;
+  final Function(String newName, String? newPhotoUrl) onSave;
 
   const EditProfileView({
     super.key,
     required this.initialName,
     required this.initialEmail,
+    this.initialPhotoUrl,
     required this.onSave,
   });
 
@@ -435,17 +426,106 @@ class EditProfileView extends StatefulWidget {
 
 class _EditProfileViewState extends State<EditProfileView> {
   late TextEditingController _nameController;
+  String? _currentPhotoUrl;
+  bool _isUploading = false;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.initialName);
+    _currentPhotoUrl = widget.initialPhotoUrl;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAndUploadPhoto() async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 85,
+      );
+
+      if (pickedFile == null) return;
+
+      setState(() => _isUploading = true);
+
+      final uploadedUrl = await SupabaseService.uploadProfilePicture(
+        email: widget.initialEmail,
+        imageFile: pickedFile,
+      );
+
+      if (mounted) {
+        setState(() {
+          _currentPhotoUrl = uploadedUrl;
+          _isUploading = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Foto profil berhasil diunggah!'),
+            backgroundColor: Color(0xFF19352B),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Gagal upload foto: $e');
+      if (mounted) {
+        setState(() => _isUploading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal unggah foto: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _submitSave() async {
+    final newName = _nameController.text.trim();
+    if (newName.isEmpty) return;
+
+    setState(() => _isSaving = true);
+
+    try {
+      if (SupabaseService.isInitialized) {
+        await SupabaseService.updateUserProfile(
+          email: widget.initialEmail,
+          newName: newName,
+          newFotoUrl: _currentPhotoUrl,
+        );
+      }
+
+      if (mounted) {
+        widget.onSave(newName, _currentPhotoUrl);
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profil berhasil diperbarui!'),
+            backgroundColor: Color(0xFF19352B),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Gagal simpan profil: $e');
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal menyimpan profil: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -489,9 +569,66 @@ class _EditProfileViewState extends State<EditProfileView> {
                 ),
               ],
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 28),
+
+            // Foto Profil & Tombol Ganti Foto
+            Center(
+              child: Column(
+                children: [
+                  Stack(
+                    children: [
+                      Container(
+                        width: 90,
+                        height: 90,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFFE7ECE8),
+                          border: Border.all(color: const Color(0xFF19352B), width: 2),
+                          image: (_currentPhotoUrl != null && _currentPhotoUrl!.isNotEmpty)
+                              ? DecorationImage(
+                                  image: NetworkImage(_currentPhotoUrl!),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
+                        ),
+                        child: (_currentPhotoUrl == null || _currentPhotoUrl!.isEmpty)
+                            ? const Icon(Icons.person, size: 48, color: Color(0xFF19352B))
+                            : null,
+                      ),
+                      if (_isUploading)
+                        Positioned.fill(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.black.withValues(alpha: 0.4),
+                            ),
+                            child: const Center(
+                              child: CircularProgressIndicator(color: Colors.white),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton.icon(
+                    onPressed: _isUploading ? null : _pickAndUploadPhoto,
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18, color: Color(0xFF19352B)),
+                    label: const Text(
+                      'Ganti Foto Profil',
+                      style: TextStyle(
+                        color: Color(0xFF19352B),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
             const Text(
-              'Nama',
+              'Nama Lengkap',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
@@ -509,7 +646,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                 filled: true,
                 fillColor: Colors.white,
                 contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
@@ -526,7 +663,7 @@ class _EditProfileViewState extends State<EditProfileView> {
             ),
             const SizedBox(height: 24),
             const Text(
-              'Email',
+              'Email (Tidak dapat diubah)',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
@@ -551,10 +688,7 @@ class _EditProfileViewState extends State<EditProfileView> {
               width: double.infinity,
               height: 52,
               child: ElevatedButton(
-                onPressed: () {
-                  widget.onSave(_nameController.text);
-                  Navigator.pop(context);
-                },
+                onPressed: _isSaving ? null : _submitSave,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF19352B),
                   elevation: 0,
@@ -562,14 +696,20 @@ class _EditProfileViewState extends State<EditProfileView> {
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                child: const Text(
-                  'Simpan Profil',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
+                    : const Text(
+                        'Simpan Profil',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
               ),
             ),
             const SizedBox(height: 16),
