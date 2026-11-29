@@ -5,6 +5,8 @@ import '../common.dart';
 import '../services/supabase_service.dart';
 import 'cart_screens.dart';
 
+// HALAMAN PROFIL
+
 class ProfileView extends StatefulWidget {
   static const Color primaryColor = Color(0xFF19352B);
 
@@ -24,6 +26,7 @@ class ProfileView extends StatefulWidget {
 class _ProfileViewState extends State<ProfileView> {
   late String _userName;
   late String _userEmail;
+  String _userPhone = '-';
   String? _userPhotoUrl;
 
   @override
@@ -44,6 +47,9 @@ class _ProfileViewState extends State<ProfileView> {
           if (profile['nama'] != null && profile['nama'].toString().isNotEmpty) {
             _userName = profile['nama'].toString();
             widget.user.name = _userName;
+          }
+          if (profile['no_telp'] != null && profile['no_telp'].toString().isNotEmpty) {
+            _userPhone = profile['no_telp'].toString();
           }
           if (profile['foto'] != null && profile['foto'].toString().isNotEmpty) {
             _userPhotoUrl = profile['foto'].toString();
@@ -92,14 +98,16 @@ class _ProfileViewState extends State<ProfileView> {
       builder: (context) => EditProfileView(
         initialName: _userName,
         initialEmail: _userEmail,
+        initialPhone: _userPhone == '-' ? '' : _userPhone,
         initialPhotoUrl: _userPhotoUrl,
-        onSave: (newName, newPhotoUrl) {
+        onSave: (newName, newPhone, newPhotoUrl) {
           final cleanedName = newName.trim();
           if (cleanedName.isEmpty) return;
           setState(() {
             _userName = cleanedName;
             widget.user.name = cleanedName;
             cartController.customerName = cleanedName;
+            _userPhone = newPhone.trim().isEmpty ? '-' : newPhone.trim();
             if (newPhotoUrl != null) {
               _userPhotoUrl = newPhotoUrl;
             }
@@ -171,9 +179,11 @@ class _ProfileViewState extends State<ProfileView> {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(_userEmail,
-                        style: TextStyle(
-                            fontSize: 12, color: Colors.grey.shade600)),
+                    Text(
+                      '$_userEmail${_userPhone != '-' ? ' • $_userPhone' : ''}',
+                      style: TextStyle(
+                          fontSize: 12, color: Colors.grey.shade600),
+                    ),
                   ],
                 ),
               ),
@@ -254,9 +264,7 @@ class _ProfileViewState extends State<ProfileView> {
   }
 }
 
-// ==========================================
 // HALAMAN RIWAYAT PESANAN
-// ==========================================
 
 class OrderHistoryView extends StatelessWidget {
   const OrderHistoryView({super.key});
@@ -402,20 +410,20 @@ class OrderHistoryView extends StatelessWidget {
   }
 }
 
-// ==========================================
 // HALAMAN EDIT PROFIL
-// ==========================================
 
 class EditProfileView extends StatefulWidget {
   final String initialName;
   final String initialEmail;
+  final String initialPhone;
   final String? initialPhotoUrl;
-  final Function(String newName, String? newPhotoUrl) onSave;
+  final Function(String newName, String newPhone, String? newPhotoUrl) onSave;
 
   const EditProfileView({
     super.key,
     required this.initialName,
     required this.initialEmail,
+    required this.initialPhone,
     this.initialPhotoUrl,
     required this.onSave,
   });
@@ -426,6 +434,7 @@ class EditProfileView extends StatefulWidget {
 
 class _EditProfileViewState extends State<EditProfileView> {
   late TextEditingController _nameController;
+  late TextEditingController _phoneController;
   String? _currentPhotoUrl;
   bool _isUploading = false;
   bool _isSaving = false;
@@ -434,12 +443,14 @@ class _EditProfileViewState extends State<EditProfileView> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.initialName);
+    _phoneController = TextEditingController(text: widget.initialPhone);
     _currentPhotoUrl = widget.initialPhotoUrl;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _phoneController.dispose();
     super.dispose();
   }
 
@@ -491,6 +502,8 @@ class _EditProfileViewState extends State<EditProfileView> {
 
   Future<void> _submitSave() async {
     final newName = _nameController.text.trim();
+    final newPhone = _phoneController.text.trim();
+
     if (newName.isEmpty) return;
 
     setState(() => _isSaving = true);
@@ -500,12 +513,13 @@ class _EditProfileViewState extends State<EditProfileView> {
         await SupabaseService.updateUserProfile(
           email: widget.initialEmail,
           newName: newName,
+          newPhone: newPhone,
           newFotoUrl: _currentPhotoUrl,
         );
       }
 
       if (mounted) {
-        widget.onSave(newName, _currentPhotoUrl);
+        widget.onSave(newName, newPhone, _currentPhotoUrl);
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -535,185 +549,225 @@ class _EditProfileViewState extends State<EditProfileView> {
       child: Container(
         color: const Color(0xFFF7F8F6),
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                      border: Border.all(color: const Color(0xFFE0E0E0)),
-                    ),
-                    child: const Icon(
-                      Icons.close,
-                      color: Color(0xFF19352B),
-                      size: 20,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                const Text(
-                  'Edit Profil',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: 'Times New Roman',
-                    color: Color(0xFF19352B),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 28),
-
-            // Foto Profil & Tombol Ganti Foto
-            Center(
-              child: Column(
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Stack(
-                    children: [
-                      Container(
-                        width: 90,
-                        height: 90,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(0xFFE7ECE8),
-                          border: Border.all(color: const Color(0xFF19352B), width: 2),
-                          image: (_currentPhotoUrl != null && _currentPhotoUrl!.isNotEmpty)
-                              ? DecorationImage(
-                                  image: NetworkImage(_currentPhotoUrl!),
-                                  fit: BoxFit.cover,
-                                )
-                              : null,
-                        ),
-                        child: (_currentPhotoUrl == null || _currentPhotoUrl!.isEmpty)
-                            ? const Icon(Icons.person, size: 48, color: Color(0xFF19352B))
-                            : null,
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white,
+                        border: Border.all(color: const Color(0xFFE0E0E0)),
                       ),
-                      if (_isUploading)
-                        Positioned.fill(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.black.withValues(alpha: 0.4),
-                            ),
-                            child: const Center(
-                              child: CircularProgressIndicator(color: Colors.white),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton.icon(
-                    onPressed: _isUploading ? null : _pickAndUploadPhoto,
-                    icon: const Icon(Icons.camera_alt_outlined, size: 18, color: Color(0xFF19352B)),
-                    label: const Text(
-                      'Ganti Foto Profil',
-                      style: TextStyle(
+                      child: const Icon(
+                        Icons.close,
                         color: Color(0xFF19352B),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
+                        size: 20,
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  const Text(
+                    'Edit Profil',
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: 'Times New Roman',
+                      color: Color(0xFF19352B),
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 28),
 
-            const Text(
-              'Nama Lengkap',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF19352B),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _nameController,
-              style: const TextStyle(
-                fontSize: 14,
-                color: Color(0xFF19352B),
-              ),
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFF19352B)),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Email (Tidak dapat diubah)',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF19352B),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              widget.initialEmail,
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey.shade600,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Divider(
-              color: Colors.grey.shade300,
-              thickness: 1,
-            ),
-            const Spacer(),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _isSaving ? null : _submitSave,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF19352B),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Text(
-                        'Simpan Profil',
+              // Foto Profil & Tombol Ganti Foto
+              Center(
+                child: Column(
+                  children: [
+                    Stack(
+                      children: [
+                        Container(
+                          width: 90,
+                          height: 90,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFE7ECE8),
+                            border: Border.all(color: const Color(0xFF19352B), width: 2),
+                            image: (_currentPhotoUrl != null && _currentPhotoUrl!.isNotEmpty)
+                                ? DecorationImage(
+                                    image: NetworkImage(_currentPhotoUrl!),
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
+                          ),
+                          child: (_currentPhotoUrl == null || _currentPhotoUrl!.isEmpty)
+                              ? const Icon(Icons.person, size: 48, color: Color(0xFF19352B))
+                              : null,
+                        ),
+                        if (_isUploading)
+                          Positioned.fill(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.black.withValues(alpha: 0.4),
+                              ),
+                              child: const Center(
+                                child: CircularProgressIndicator(color: Colors.white),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: _isUploading ? null : _pickAndUploadPhoto,
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18, color: Color(0xFF19352B)),
+                      label: const Text(
+                        'Ganti Foto Profil',
                         style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
+                          color: Color(0xFF19352B),
                           fontWeight: FontWeight.bold,
+                          fontSize: 13,
                         ),
                       ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-          ],
+              const SizedBox(height: 24),
+
+              // Field Nama Lengkap
+              const Text(
+                'Nama Lengkap',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF19352B),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _nameController,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFF19352B),
+                ),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFF19352B)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Field Nomor Telepon
+              const Text(
+                'Nomor Telepon / HP',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF19352B),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFF19352B),
+                ),
+                decoration: InputDecoration(
+                  hintText: 'Contoh: 081234567890',
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFF19352B)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Field Email
+              const Text(
+                'Email (Tidak dapat diubah)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF19352B),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.initialEmail,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _isSaving ? null : _submitSave,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF19352B),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _isSaving
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Text(
+                          'Simpan Profil',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
     );

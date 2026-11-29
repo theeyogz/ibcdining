@@ -6,7 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../screens/admin_pelanggan_page.dart';
 
 class SupabaseService {
-
+  // URL dan Publishable Key dari Supabase Dashboard
   static const String supabaseUrl = 'https://ccwebohsqgaumvlkeyfs.supabase.co';
   static const String supabaseAnonKey = 'sb_publishable_VMaU8jNrRuZzPI1B7cEUsw_1O6gOTpC';
 
@@ -147,7 +147,6 @@ class SupabaseService {
       final ext = imageFile.name.split('.').last;
       final fileName = 'profile_${cleanEmail.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}.$ext';
 
-      // 1. Upload ke Storage Bucket 'avatars'
       await client.storage.from('avatars').uploadBinary(
             fileName,
             bytes,
@@ -157,10 +156,8 @@ class SupabaseService {
             ),
           );
 
-      // 2. Ambil Public URL foto
       final String publicUrl = client.storage.from('avatars').getPublicUrl(fileName);
 
-      // 3. Update URL foto di tabel users
       await client
           .from('users')
           .update({'foto': publicUrl})
@@ -173,10 +170,11 @@ class SupabaseService {
     }
   }
 
-  /// Update data profil user (Nama & Foto) di database
+  /// Update data profil user (Nama, No HP, & Foto) di database
   static Future<void> updateUserProfile({
     required String email,
     required String newName,
+    String? newPhone,
     String? newFotoUrl,
   }) async {
     if (!isInitialized) return;
@@ -185,6 +183,9 @@ class SupabaseService {
     final updateData = <String, dynamic>{
       'nama': newName.trim(),
     };
+    if (newPhone != null) {
+      updateData['no_telp'] = newPhone.trim();
+    }
     if (newFotoUrl != null) {
       updateData['foto'] = newFotoUrl;
     }
