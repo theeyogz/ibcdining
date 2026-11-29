@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../common.dart';
+import '../services/supabase_service.dart';
 
 /// 1. MODEL DATA PELANGGAN
 
@@ -39,6 +40,7 @@ class CustomerReservationHistory {
 
 class AdminCustomer {
   final String id;
+  final int? rawIdUser;
   final String nama;
   final String email;
   final String noHp;
@@ -49,6 +51,7 @@ class AdminCustomer {
 
   AdminCustomer({
     required this.id,
+    this.rawIdUser,
     required this.nama,
     required this.email,
     required this.noHp,
@@ -63,7 +66,7 @@ class AdminCustomer {
   int get jumlahReservasi => riwayatReservasi.length;
 }
 
-/// 2. HALAMAN UTAMA PELANGGAN (ADMIN)
+/// 2. HALAMAN UTAMA PELANGGAN (ADMIN) INTEGRASI SUPABASE
 
 class AdminPelangganPage extends StatefulWidget {
   const AdminPelangganPage({super.key});
@@ -73,167 +76,64 @@ class AdminPelangganPage extends StatefulWidget {
 }
 
 class _AdminPelangganPageState extends State<AdminPelangganPage> {
-  // Mock Data Pelanggan
-  final List<AdminCustomer> _customers = [
-    AdminCustomer(
-      id: 'CUST-001',
-      nama: 'Budi Santoso',
-      email: 'budi.santoso@gmail.com',
-      noHp: '081234567890',
-      tanggalDaftar: '10 Jan 2024',
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-001',
-          tanggal: '15 Jan 2024',
-          total: 51000,
-          status: 'Selesai',
-          items: ['2x Kopi Susu', '1x Roti Bakar'],
-        ),
-        CustomerOrderHistory(
-          noPesanan: 'ORD-012',
-          tanggal: '02 Feb 2024',
-          total: 75000,
-          status: 'Selesai',
-          items: ['2x Nasi Goreng', '2x Es Teh'],
-        ),
-      ],
-      riwayatReservasi: const [
-        CustomerReservationHistory(
-          noReservasi: 'RSV-001',
-          tanggal: '20 Jan 2024',
-          jam: '18:00',
-          jumlahTamu: 4,
-          status: 'Selesai',
-          cabang: 'IBC Jemursari-Surabaya',
-        ),
-      ],
-    ),
-    AdminCustomer(
-      id: 'CUST-002',
-      nama: 'Siti Aminah',
-      email: 'siti.aminah@yahoo.com',
-      noHp: '085712345678',
-      tanggalDaftar: '12 Jan 2024',
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-002',
-          tanggal: '18 Jan 2024',
-          total: 22000,
-          status: 'Selesai',
-          items: ['1x Matcha Latte'],
-        ),
-      ],
-      riwayatReservasi: const [
-        CustomerReservationHistory(
-          noReservasi: 'RSV-004',
-          tanggal: '14 Feb 2024',
-          jam: '19:30',
-          jumlahTamu: 2,
-          status: 'Selesai',
-          cabang: 'IBC Indragiri-Surabaya',
-        ),
-      ],
-    ),
-    AdminCustomer(
-      id: 'CUST-003',
-      nama: 'Andi Wijaya',
-      email: 'andi.wijaya@gmail.com',
-      noHp: '081398765432',
-      tanggalDaftar: '01 Feb 2024',
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-003',
-          tanggal: '05 Feb 2024',
-          total: 62000,
-          status: 'Selesai',
-          items: ['2x Nasi Goreng', '2x Es Teh'],
-        ),
-        CustomerOrderHistory(
-          noPesanan: 'ORD-018',
-          tanggal: '20 Feb 2024',
-          total: 45000,
-          status: 'Selesai',
-          items: ['1x Mie Goreng', '1x Es Teh'],
-        ),
-      ],
-      riwayatReservasi: const [],
-    ),
-    AdminCustomer(
-      id: 'CUST-004',
-      nama: 'Dewi Lestari',
-      email: 'dewi.lestari@gmail.com',
-      noHp: '082145678901',
-      tanggalDaftar: '10 Feb 2024',
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-004',
-          tanggal: '12 Feb 2024',
-          total: 51000,
-          status: 'Selesai',
-          items: ['3x Croissant'],
-        ),
-      ],
-      riwayatReservasi: const [
-        CustomerReservationHistory(
-          noReservasi: 'RSV-008',
-          tanggal: '25 Feb 2024',
-          jam: '12:00',
-          jumlahTamu: 6,
-          status: 'Dikonfirmasi',
-          cabang: 'IBC Manyar Kartoarjo-Surabaya',
-        ),
-      ],
-    ),
-    AdminCustomer(
-      id: 'CUST-005',
-      nama: 'Rizky Pratama',
-      email: 'rizky.pratama@outlook.com',
-      noHp: '087811223344',
-      tanggalDaftar: '15 Feb 2024',
-      isBlocked: true,
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-005',
-          tanggal: '16 Feb 2024',
-          total: 32000,
-          status: 'Selesai',
-          items: ['1x Americano', '2x Donat'],
-        ),
-      ],
-      riwayatReservasi: const [],
-    ),
-    AdminCustomer(
-      id: 'CUST-006',
-      nama: 'Maya Putri',
-      email: 'maya.putri@gmail.com',
-      noHp: '081299887766',
-      tanggalDaftar: '20 Feb 2024',
-      riwayatPesanan: const [
-        CustomerOrderHistory(
-          noPesanan: 'ORD-006',
-          tanggal: '22 Feb 2024',
-          total: 20000,
-          status: 'Selesai',
-          items: ['1x Mie Goreng'],
-        ),
-      ],
-      riwayatReservasi: const [
-        CustomerReservationHistory(
-          noReservasi: 'RSV-010',
-          tanggal: '01 Mar 2024',
-          jam: '19:00',
-          jumlahTamu: 3,
-          status: 'Dikonfirmasi',
-          cabang: 'IBC Veteran-Gresek',
-        ),
-      ],
-    ),
-  ];
+  List<AdminCustomer> _customers = [];
+  bool _isLoading = false;
+  String? _errorMessage;
+  bool _isUsingSupabase = false;
 
   String _query = '';
   String _filterStatus = 'Semua'; // Semua, Aktif, Diblokir
   int _page = 0;
   static const int _perPage = 5;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  /// Memuat data pelanggan langsung dari database Supabase
+  Future<void> _loadData() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    if (SupabaseService.isInitialized) {
+      try {
+        final fetched = await SupabaseService.fetchAdminCustomers();
+        if (mounted) {
+          setState(() {
+            _customers = fetched;
+            _isUsingSupabase = true;
+            _isLoading = false;
+            _errorMessage = null;
+          });
+        }
+        return;
+      } catch (e) {
+        debugPrint('[AdminPelangganPage] Gagal memuat Supabase: $e');
+        if (mounted) {
+          setState(() {
+            _customers = [];
+            _isUsingSupabase = false;
+            _isLoading = false;
+            _errorMessage = 'Gagal menyambung ke database. Silakan periksa koneksi atau hak akses Supabase.';
+          });
+        }
+        return;
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _customers = [];
+        _isUsingSupabase = false;
+        _isLoading = false;
+        _errorMessage = 'Gagal menyambung ke database. Supabase belum dikonfigurasi.';
+      });
+    }
+  }
 
   List<AdminCustomer> get _filtered {
     return _customers.where((c) {
@@ -275,19 +175,8 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
       builder: (_) => _DetailPelangganSheet(
         customer: customer,
         onToggleBlock: () {
-          setState(() {
-            customer.isBlocked = !customer.isBlocked;
-          });
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                customer.isBlocked
-                    ? 'Akun ${customer.nama} berhasil diblokir'
-                    : 'Blokir akun ${customer.nama} dibuka',
-              ),
-            ),
-          );
+          _toggleBlock(customer);
         },
         onDelete: () {
           Navigator.pop(context);
@@ -297,19 +186,31 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
     );
   }
 
-  void _toggleBlock(AdminCustomer customer) {
+  Future<void> _toggleBlock(AdminCustomer customer) async {
+    final newStatus = !customer.isBlocked;
     setState(() {
-      customer.isBlocked = !customer.isBlocked;
+      customer.isBlocked = newStatus;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          customer.isBlocked
-              ? 'Akun ${customer.nama} berhasil diblokir'
-              : 'Blokir akun ${customer.nama} telah dibuka',
+
+    if (customer.rawIdUser != null && SupabaseService.isInitialized) {
+      try {
+        await SupabaseService.updateBlockStatus(customer.rawIdUser!, newStatus);
+      } catch (e) {
+        debugPrint('Gagal update status blokir di Supabase: $e');
+      }
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            customer.isBlocked
+                ? 'Akun ${customer.nama} berhasil diblokir'
+                : 'Blokir akun ${customer.nama} telah dibuka',
+          ),
         ),
-      ),
-    );
+      );
+    }
   }
 
   void _konfirmasiHapus(AdminCustomer customer) {
@@ -328,16 +229,111 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
               backgroundColor: Colors.red,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
+            onPressed: () async {
+              Navigator.pop(ctx);
               setState(() {
                 _customers.removeWhere((c) => c.id == customer.id);
               });
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Akun ${customer.nama} telah dihapus')),
-              );
+
+              if (customer.rawIdUser != null && SupabaseService.isInitialized) {
+                try {
+                  await SupabaseService.deleteCustomerUser(customer.rawIdUser!);
+                } catch (e) {
+                  debugPrint('Gagal hapus pelanggan di Supabase: $e');
+                }
+              }
+
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Akun ${customer.nama} telah dihapus')),
+                );
+              }
             },
             child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSupabaseConfigDialog() {
+    final urlController = TextEditingController(
+      text: SupabaseService.supabaseUrl.contains('YOUR_SUPABASE')
+          ? ''
+          : SupabaseService.supabaseUrl,
+    );
+    final keyController = TextEditingController(
+      text: SupabaseService.supabaseAnonKey.contains('YOUR_SUPABASE')
+          ? ''
+          : SupabaseService.supabaseAnonKey,
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.storage, color: kGreen),
+            SizedBox(width: 8),
+            Text('Konfigurasi Supabase'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Masukkan Supabase Project URL dan Anon Key untuk menghubungkan database live:',
+              style: TextStyle(fontSize: 13, color: kMuted),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: urlController,
+              decoration: const InputDecoration(
+                labelText: 'Supabase URL',
+                hintText: 'https://xxx.supabase.co',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: keyController,
+              decoration: const InputDecoration(
+                labelText: 'Supabase Anon Key',
+                hintText: 'eyJhbGciOi...',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: kGreen,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              final url = urlController.text.trim();
+              final key = keyController.text.trim();
+              Navigator.pop(ctx);
+
+              if (url.isEmpty || key.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('URL dan Key tidak boleh kosong')),
+                );
+                return;
+              }
+
+              await SupabaseService.init(url: url, anonKey: key);
+              _loadData();
+            },
+            child: const Text('Simpan & Hubungkan'),
           ),
         ],
       ),
@@ -350,19 +346,71 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
 
     return Column(
       children: [
-        // ---------- Judul ----------
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Manajemen Pelanggan',
-              style: TextStyle(
-                fontSize: 28,
-                fontFamily: 'Times New Roman',
-                color: kGreen,
+        // ---------- Judul & Status Database ----------
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Manajemen Pelanggan',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontFamily: 'Times New Roman',
+                  color: kGreen,
+                ),
               ),
-            ),
+              Row(
+                children: [
+                  // Badge Status Database
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _isUsingSupabase
+                          ? Colors.green.withValues(alpha: 0.15)
+                          : Colors.red.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: _isUsingSupabase ? Colors.green : Colors.red,
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.circle,
+                          size: 8,
+                          color: _isUsingSupabase ? Colors.green : Colors.red,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _isUsingSupabase ? 'Terhubung DB' : 'Gagal Menyambung DB',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _isUsingSupabase ? Colors.green[800] : Colors.red[800],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // Tombol Refresh Data Supabase
+                  IconButton(
+                    tooltip: 'Refresh Data Supabase',
+                    icon: const Icon(Icons.refresh, color: kGreen),
+                    onPressed: _loadData,
+                  ),
+                  // Tombol Setting Supabase URL & Key
+                  IconButton(
+                    tooltip: 'Konfigurasi Supabase',
+                    icon: const Icon(Icons.settings, color: kGreen),
+                    onPressed: _showSupabaseConfigDialog,
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
 
@@ -408,35 +456,84 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
           ),
         ),
 
-        // ---------- Tabel Pelanggan ----------
+        // ---------- Content / Tabel Pelanggan ----------
         Expanded(
-          child: items.isEmpty
-              ? const Center(child: Text('Tidak ada pelanggan ditemukan'))
-              : SingleChildScrollView(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: DataTable(
-                      dataRowMinHeight: 52,
-                      dataRowMaxHeight: 68,
-                      columns: const [
-                        DataColumn(label: Text('ID')),
-                        DataColumn(label: Text('Nama Pelanggan')),
-                        DataColumn(label: Text('Email')),
-                        DataColumn(label: Text('Tanggal Daftar')),
-                        DataColumn(label: Text('Pesanan')),
-                        DataColumn(label: Text('Total Belanja')),
-                        DataColumn(label: Text('Status')),
-                        DataColumn(label: Text('Aksi')),
-                      ],
-                      rows: items.map(_buildRow).toList(),
-                    ),
+          child: _isLoading
+              ? const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      CircularProgressIndicator(color: kGreen),
+                      SizedBox(height: 12),
+                      Text('Memuat data pelanggan dari Supabase...',
+                          style: TextStyle(color: kMuted)),
+                    ],
                   ),
-                ),
+                )
+              : !_isUsingSupabase
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24.0),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.cloud_off, size: 64, color: Colors.red),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Gagal Menyambung ke Database',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.red,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _errorMessage ?? 'Tidak dapat terhubung dengan server Supabase.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: kMuted),
+                            ),
+                            const SizedBox(height: 20),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: kGreen,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Coba Lagi'),
+                              onPressed: _loadData,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : items.isEmpty
+                      ? const Center(child: Text('Tidak ada pelanggan ditemukan'))
+                      : SingleChildScrollView(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: DataTable(
+                              dataRowMinHeight: 52,
+                              dataRowMaxHeight: 68,
+                              columns: const [
+                                DataColumn(label: Text('ID')),
+                                DataColumn(label: Text('Nama Pelanggan')),
+                                DataColumn(label: Text('Email')),
+                                DataColumn(label: Text('Tanggal Daftar')),
+                                DataColumn(label: Text('Pesanan')),
+                                DataColumn(label: Text('Total Belanja')),
+                                DataColumn(label: Text('Status')),
+                                DataColumn(label: Text('Aksi')),
+                              ],
+                              rows: items.map(_buildRow).toList(),
+                            ),
+                          ),
+                        ),
         ),
 
         // ---------- Pagination ----------
-        _buildPagination(),
+        if (_isUsingSupabase) _buildPagination(),
       ],
     );
   }
@@ -505,7 +602,7 @@ class _AdminPelangganPageState extends State<AdminPelangganPage> {
             onPressed: _page > 0 ? () => setState(() => _page--) : null,
             icon: const Icon(Icons.chevron_left),
           ),
-          Text('Halaman ${_page + 1} dari $_pageCount'),
+          Text('Halaman ${_page + 1} dari ${_pageCount == 0 ? 1 : _pageCount}'),
           IconButton(
             onPressed:
                 _page < _pageCount - 1 ? () => setState(() => _page++) : null,

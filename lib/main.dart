@@ -1,8 +1,10 @@
-
 import 'package:flutter/material.dart';
 import 'screens/auth_screens.dart';
+import 'services/supabase_service.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SupabaseService.init();
   runApp(const IBCDiningApp());
 }
 
