@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import '../services/supabase_service.dart';
 
 // ======================================================
-// MODEL ARTIKEL DAN PROMO
+// MODEL ARTIKEL DAN PROMO (tabel `artikel_promo`)
 // ======================================================
 
 enum ArticleStatus {
@@ -10,12 +11,13 @@ enum ArticleStatus {
 }
 
 class ArticleData {
-  final int id;
-  String title;
-  String description;
-  String image;
-  String category;
-  ArticleStatus status;
+  final int id; // id_artikel
+  String title; // judul
+  String description; // deskripsi
+  String image; // gambar_url
+  String category; // kategori: 'Artikel' | 'Promo'
+  ArticleStatus status; // status: 'Draft' | 'Published'
+  DateTime? createdAt;
 
   ArticleData({
     required this.id,
@@ -24,67 +26,157 @@ class ArticleData {
     required this.image,
     required this.category,
     this.status = ArticleStatus.draft,
+    this.createdAt,
   });
+
+  /// Dari row Supabase -> model
+  factory ArticleData.fromMap(Map<String, dynamic> map) {
+    return ArticleData(
+      id: (map['id_artikel'] as num).toInt(),
+      title: map['judul']?.toString() ?? '',
+      description: map['deskripsi']?.toString() ?? '',
+      image: map['gambar_url']?.toString() ?? '',
+      category: map['kategori']?.toString() ?? 'Artikel',
+      status: map['status'] == 'Published'
+          ? ArticleStatus.published
+          : ArticleStatus.draft,
+      createdAt: DateTime.tryParse(map['created_at']?.toString() ?? ''),
+    );
+  }
+
+  /// Nilai status sesuai CHECK constraint di database
+  String get statusValue =>
+      status == ArticleStatus.published ? 'Published' : 'Draft';
 }
 
 // ======================================================
-// STORE ARTIKEL
+// STORE ARTIKEL (terhubung ke Supabase)
 // ======================================================
 
 class ArticleStore extends ChangeNotifier {
-  final List<ArticleData> _articles = [
-    ArticleData(
-      id: 1,
-      title: 'Promo Spesial IBC Dining',
-      description:
-      'Nikmati berbagai pilihan menu favorit dengan promo menarik dari IBC Dining.',
-      image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c',
-      category: 'Promo',
-      status: ArticleStatus.published,
-    ),
-    ArticleData(
-      id: 2,
-      title: 'Menu Favorit Minggu Ini',
-      description:
-      'Temukan pilihan menu favorit pelanggan yang bisa kamu nikmati minggu ini.',
-      image: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd',
-      category: 'Artikel',
-      status: ArticleStatus.draft,
-    ),
-  ];
+  // Daftar untuk admin (Draft + Published)
+  final List<ArticleData> _articles = [];
+  // Daftar untuk pelanggan (hanya Published)
+  final List<ArticleData> _published = [];
+
+  bool _isLoadingAdmin = false;
+  bool _isLoadingPublished = false;
+  String? _adminError;
+  String? _publishedError;
 
   List<ArticleData> get articles => List.unmodifiable(_articles);
+  List<ArticleData> get publishedArticles => List.unmodifiable(_published);
 
-  List<ArticleData> get publishedArticles =>
-      _articles.where((item) =>
-      item.status == ArticleStatus.published).toList();
+  bool get isLoadingAdmin => _isLoadingAdmin;
+  bool get isLoadingPublished => _isLoadingPublished;
+  String? get adminError => _adminError;
+  String? get publishedError => _publishedError;
 
-  void addArticle(ArticleData article) {
-    _articles.add(article);
+  // ---------- READ ----------
+
+  /// Admin: ambil semua konten (Draft & Published)
+  Future<void> loadAll() async {
+    _isLoadingAdmin = true;
+    _adminError = null;
     notifyListeners();
-  }
 
-  void updateArticle(ArticleData updatedArticle) {
-    final index =
-    _articles.indexWhere((item) => item.id == updatedArticle.id);
-
-    if (index != -1) {
-      _articles[index] = updatedArticle;
+    try {
+      final rows = await SupabaseService.fetchArtikelPromo();
+      _articles
+        ..clear()
+        ..addAll(rows.map(ArticleData.fromMap));
+    } catch (e) {
+      _adminError = 'Gagal memuat data. Periksa koneksi lalu coba lagi.';
+      debugPrint('[ArticleStore] loadAll error: $e');
+    } finally {
+      _isLoadingAdmin = false;
       notifyListeners();
     }
   }
 
-  void deleteArticle(int id) {
-    _articles.removeWhere((item) => item.id == id);
+  /// Pelanggan: ambil konten yang berstatus Published saja
+  Future<void> loadPublished() async {
+    _isLoadingPublished = true;
+    _publishedError = null;
+    notifyListeners();
+
+    try {
+      final rows =
+      await SupabaseService.fetchArtikelPromo(publishedOnly: true);
+      _published
+        ..clear()
+        ..addAll(rows.map(ArticleData.fromMap));
+    } catch (e) {
+      _publishedError = 'Gagal memuat artikel & promo.';
+      debugPrint('[ArticleStore] loadPublished error: $e');
+    } finally {
+      _isLoadingPublished = false;
+      notifyListeners();
+    }
+  }
+
+  // ---------- CREATE / UPDATE / DELETE ----------
+  // Semua method ini melempar exception jika gagal,
+  // supaya UI bisa menampilkan pesan error.
+
+  Future<void> addArticle({
+    required String title,
+    required String description,
+    required String image,
+    required String category,
+    required ArticleStatus status,
+  }) async {
+    final row = await SupabaseService.insertArtikelPromo(
+      judul: title,
+      deskripsi: description,
+      gambarUrl: image,
+      kategori: category,
+      status: status == ArticleStatus.published ? 'Published' : 'Draft',
+    );
+    _articles.insert(0, ArticleData.fromMap(row));
     notifyListeners();
   }
 
-  void toggleStatus(ArticleData article) {
-    article.status = article.status == ArticleStatus.published
+  Future<void> updateArticle(ArticleData updated) async {
+    final row = await SupabaseService.updateArtikelPromo(
+      idArtikel: updated.id,
+      judul: updated.title,
+      deskripsi: updated.description,
+      gambarUrl: updated.image,
+      kategori: updated.category,
+      status: updated.statusValue,
+    );
+
+    final index = _articles.indexWhere((item) => item.id == updated.id);
+    if (index != -1) {
+      _articles[index] = ArticleData.fromMap(row);
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteArticle(int id) async {
+    await SupabaseService.deleteArtikelPromo(id);
+    _articles.removeWhere((item) => item.id == id);
+    _published.removeWhere((item) => item.id == id);
+    notifyListeners();
+  }
+
+  Future<void> toggleStatus(ArticleData article) async {
+    final newStatus = article.status == ArticleStatus.published
         ? ArticleStatus.draft
         : ArticleStatus.published;
 
-    notifyListeners();
+    await updateArticle(
+      ArticleData(
+        id: article.id,
+        title: article.title,
+        description: article.description,
+        image: article.image,
+        category: article.category,
+        status: newStatus,
+        createdAt: article.createdAt,
+      ),
+    );
   }
 }
 
@@ -104,6 +196,44 @@ class AdminArtikelPage extends StatefulWidget {
 
 class _AdminArtikelPageState extends State<AdminArtikelPage> {
   String selectedFilter = 'Semua';
+
+  @override
+  void initState() {
+    super.initState();
+    articleStore.loadAll();
+  }
+
+  void _showSnack(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? Colors.red.shade700 : null,
+      ),
+    );
+  }
+
+  String _errorText(Object e) {
+    final msg = e.toString().replaceFirst('Exception: ', '');
+    // 42501 = RLS menolak akses (policy belum ditambahkan)
+    if (msg.contains('42501') || msg.toLowerCase().contains('row-level security')) {
+      return 'Akses ditolak oleh Supabase (RLS). Pastikan policy admin sudah dibuat.';
+    }
+    return 'Terjadi kesalahan: $msg';
+  }
+
+  Future<void> _toggleStatus(ArticleData article) async {
+    try {
+      await articleStore.toggleStatus(article);
+      _showSnack(
+        article.status == ArticleStatus.published
+            ? 'Konten dijadikan Draft.'
+            : 'Konten berhasil dipublikasikan.',
+      );
+    } catch (e) {
+      _showSnack(_errorText(e), isError: true);
+    }
+  }
 
   List<ArticleData> get filteredArticles {
     if (selectedFilter == 'Artikel') {
@@ -192,24 +322,58 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
 
                 // DAFTAR KONTEN
                 Expanded(
-                  child: articles.isEmpty
-                      ? const Center(
-                    child: Text('Belum ada artikel atau promo.'),
-                  )
-                      : ListView.builder(
-                    itemCount: articles.length,
-                    itemBuilder: (context, index) {
-                      final article = articles[index];
-
-                      return articleCard(article);
-                    },
-                  ),
+                  child: _buildList(articles),
                 ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildList(List<ArticleData> articles) {
+    // Loading pertama kali (belum ada data sama sekali)
+    if (articleStore.isLoadingAdmin && articleStore.articles.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    // Error dan belum ada data
+    if (articleStore.adminError != null && articleStore.articles.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              articleStore.adminError!,
+              style: const TextStyle(color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: articleStore.loadAll,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Coba Lagi'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: articleStore.loadAll,
+      child: articles.isEmpty
+          ? ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 120),
+          Center(child: Text('Belum ada artikel atau promo.')),
+        ],
+      )
+          : ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: articles.length,
+        itemBuilder: (context, index) => articleCard(articles[index]),
+      ),
     );
   }
 
@@ -324,7 +488,7 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                 } else if (value == 'delete') {
                   confirmDelete(article);
                 } else if (value == 'status') {
-                  articleStore.toggleStatus(article);
+                  _toggleStatus(article);
                 }
               },
               itemBuilder: (context) => [
@@ -399,9 +563,11 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
     String category = article?.category ?? 'Artikel';
     ArticleStatus status =
         article?.status ?? ArticleStatus.draft;
+    bool isSaving = false;
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
@@ -500,7 +666,9 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () {
+                  onPressed: isSaving
+                      ? null
+                      : () {
                     Navigator.pop(dialogContext);
                   },
                   child: const Text('Batal'),
@@ -510,54 +678,69 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                     backgroundColor: const Color(0xFF2E3A34),
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: () {
-                    if (titleController.text.trim().isEmpty ||
-                        descriptionController.text.trim().isEmpty ||
-                        imageController.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Semua kolom harus diisi.'),
-                        ),
-                      );
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                    final title = titleController.text.trim();
+                    final desc = descriptionController.text.trim();
+                    final img = imageController.text.trim();
+
+                    if (title.isEmpty || desc.isEmpty || img.isEmpty) {
+                      _showSnack('Semua kolom harus diisi.',
+                          isError: true);
                       return;
                     }
 
-                    if (isEditing) {
-                      articleStore.updateArticle(
-                        ArticleData(
-                          id: article.id,
-                          title: titleController.text.trim(),
-                          description:
-                          descriptionController.text.trim(),
-                          image: imageController.text.trim(),
-                          category: category,
-                          status: status,
-                        ),
-                      );
-                    } else {
-                      final newId = articleStore.articles.isEmpty
-                          ? 1
-                          : articleStore.articles
-                          .map((item) => item.id)
-                          .reduce((a, b) => a > b ? a : b) +
-                          1;
+                    setDialogState(() => isSaving = true);
 
-                      articleStore.addArticle(
-                        ArticleData(
-                          id: newId,
-                          title: titleController.text.trim(),
-                          description:
-                          descriptionController.text.trim(),
-                          image: imageController.text.trim(),
+                    try {
+                      if (isEditing) {
+                        await articleStore.updateArticle(
+                          ArticleData(
+                            id: article.id,
+                            title: title,
+                            description: desc,
+                            image: img,
+                            category: category,
+                            status: status,
+                            createdAt: article.createdAt,
+                          ),
+                        );
+                      } else {
+                        await articleStore.addArticle(
+                          title: title,
+                          description: desc,
+                          image: img,
                           category: category,
                           status: status,
-                        ),
+                        );
+                      }
+
+                      if (dialogContext.mounted) {
+                        Navigator.pop(dialogContext);
+                      }
+                      _showSnack(
+                        isEditing
+                            ? 'Perubahan berhasil disimpan.'
+                            : 'Konten berhasil ditambahkan.',
                       );
+                    } catch (e) {
+                      if (dialogContext.mounted) {
+                        setDialogState(() => isSaving = false);
+                      }
+                      _showSnack(_errorText(e), isError: true);
                     }
-
-                    Navigator.pop(dialogContext);
                   },
-                  child: Text(
+                  child: isSaving
+                      ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                      : Text(
                     isEditing ? 'Simpan Perubahan' : 'Tambah',
                   ),
                 ),
@@ -592,9 +775,14 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                 backgroundColor: Colors.red,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
-                articleStore.deleteArticle(article.id);
+              onPressed: () async {
                 Navigator.pop(dialogContext);
+                try {
+                  await articleStore.deleteArticle(article.id);
+                  _showSnack('Konten berhasil dihapus.');
+                } catch (e) {
+                  _showSnack(_errorText(e), isError: true);
+                }
               },
               child: const Text('Hapus'),
             ),

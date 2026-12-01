@@ -148,13 +148,13 @@ class SupabaseService {
       final fileName = 'profile_${cleanEmail.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}.$ext';
 
       await client.storage.from('avatars').uploadBinary(
-            fileName,
-            bytes,
-            fileOptions: const FileOptions(
-              upsert: true,
-              contentType: 'image/jpeg',
-            ),
-          );
+        fileName,
+        bytes,
+        fileOptions: const FileOptions(
+          upsert: true,
+          contentType: 'image/jpeg',
+        ),
+      );
 
       final String publicUrl = client.storage.from('avatars').getPublicUrl(fileName);
 
@@ -337,5 +337,110 @@ class SupabaseService {
         .from('users')
         .delete()
         .eq('id_user', idUser);
+  }
+
+  // ARTIKEL & PROMO
+
+  /// Ambil data artikel/promo dari tabel `artikel_promo`.
+  /// - [publishedOnly] = true  -> khusus pelanggan (hanya status 'Published')
+  /// - [publishedOnly] = false -> khusus admin (semua, termasuk Draft)
+  static Future<List<Map<String, dynamic>>> fetchArtikelPromo({
+    bool publishedOnly = false,
+  }) async {
+    if (!isInitialized) {
+      throw Exception('Supabase belum dikonfigurasi.');
+    }
+
+    try {
+      var query = client.from('artikel_promo').select();
+      if (publishedOnly) {
+        query = query.eq('status', 'Published');
+      }
+
+      final response = await query.order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(response as List);
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchArtikelPromo: $e');
+      rethrow;
+    }
+  }
+
+  /// Tambah artikel/promo baru. Mengembalikan row yang baru dibuat (lengkap dengan id_artikel).
+  static Future<Map<String, dynamic>> insertArtikelPromo({
+    required String judul,
+    required String deskripsi,
+    required String gambarUrl,
+    required String kategori, // 'Artikel' | 'Promo'
+    required String status, // 'Draft' | 'Published'
+  }) async {
+    if (!isInitialized) {
+      throw Exception('Supabase belum dikonfigurasi.');
+    }
+
+    try {
+      final row = await client
+          .from('artikel_promo')
+          .insert({
+        'judul': judul,
+        'deskripsi': deskripsi,
+        'gambar_url': gambarUrl,
+        'kategori': kategori,
+        'status': status,
+      })
+          .select()
+          .single();
+      return Map<String, dynamic>.from(row);
+    } catch (e) {
+      debugPrint('[SupabaseService] Error insertArtikelPromo: $e');
+      rethrow;
+    }
+  }
+
+  /// Update artikel/promo. Mengembalikan row terbaru.
+  static Future<Map<String, dynamic>> updateArtikelPromo({
+    required int idArtikel,
+    required String judul,
+    required String deskripsi,
+    required String gambarUrl,
+    required String kategori,
+    required String status,
+  }) async {
+    if (!isInitialized) {
+      throw Exception('Supabase belum dikonfigurasi.');
+    }
+
+    try {
+      final row = await client
+          .from('artikel_promo')
+          .update({
+        'judul': judul,
+        'deskripsi': deskripsi,
+        'gambar_url': gambarUrl,
+        'kategori': kategori,
+        'status': status,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      })
+          .eq('id_artikel', idArtikel)
+          .select()
+          .single();
+      return Map<String, dynamic>.from(row);
+    } catch (e) {
+      debugPrint('[SupabaseService] Error updateArtikelPromo: $e');
+      rethrow;
+    }
+  }
+
+  /// Hapus artikel/promo.
+  static Future<void> deleteArtikelPromo(int idArtikel) async {
+    if (!isInitialized) {
+      throw Exception('Supabase belum dikonfigurasi.');
+    }
+
+    try {
+      await client.from('artikel_promo').delete().eq('id_artikel', idArtikel);
+    } catch (e) {
+      debugPrint('[SupabaseService] Error deleteArtikelPromo: $e');
+      rethrow;
+    }
   }
 }
