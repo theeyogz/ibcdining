@@ -1,12 +1,15 @@
 import 'dart:math' show Random;
+import 'dart:typed_data';
 import 'admin_pesanan_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'admin_artikel_screen.dart';
 import 'admin_pelanggan_page.dart';
 import 'admin_reservasi_page.dart';
 
 import '../common.dart';
+import '../services/supabase_service.dart';
 
 // ==========================================
 // AKUN ADMIN (SEMENTARA)
@@ -61,18 +64,18 @@ AdminAccount? findAdminAccount(String email, String password) {
 }
 
 // ==========================================
-// DATA MENU ADMIN (SEMENTARA, DI MEMORI)
-// Awalnya diisi dari dummyMenu. Belum tersambung ke katalog user.
+// DATA MENU ADMIN (SUPABASE)
 // ==========================================
 
 class AdminMenuItem {
-  final int id;
+  final int id; // id_menu dari database
   final String branch;
   String name;
   String category;
   int price;
   String description;
   bool available;
+  String? photoUrl;
 
   AdminMenuItem({
     required this.id,
@@ -82,70 +85,141 @@ class AdminMenuItem {
     required this.price,
     required this.description,
     required this.available,
+    this.photoUrl,
   });
 }
 
 class AdminMenuStore extends ChangeNotifier {
   final List<AdminMenuItem> _items = [];
-  int _nextId = 1;
+  final Set<String> _loadedBranches = {};
+  final Set<String> _loadingBranches = {};
+  final Map<String, String> _errors = {};
 
-  // Setiap cabang awalnya punya salinan menu yang sama dari dummyMenu.
-  AdminMenuStore() {
-    for (final branch in ibcBranches) {
-      for (final m in dummyMenu) {
-        _items.add(AdminMenuItem(
-          id: _nextId++,
-          branch: branch,
-          name: m.name,
-          category: m.category,
-          price: m.rawPrice,
-          description: m.description,
-          available: true,
-        ));
-      }
-    }
-  }
+  static const Map<String, int> _branchIds = {
+    'IBC Jemursari-Surabaya': 1,
+    'IBC Indragiri-Surabaya': 2,
+    'IBC Manyar Kartoarjo-Surabaya': 3,
+  };
+
+  int? branchIdOf(String branch) => _branchIds[branch];
+
+  bool isLoading(String branch) => _loadingBranches.contains(branch);
+  String? errorOf(String branch) => _errors[branch];
+  bool isLoaded(String branch) => _loadedBranches.contains(branch);
 
   List<AdminMenuItem> itemsOf(String branch) =>
       _items.where((e) => e.branch == branch).toList();
 
-  void add({
+  Future<void> loadBranch(String branch, {bool forceRefresh = false}) async {
+    if (_loadingBranches.contains(branch)) return;
+    if (_loadedBranches.contains(branch) && !forceRefresh) return;
+
+    final idCabang = branchIdOf(branch);
+    if (idCabang == null) {
+      _items.removeWhere((e) => e.branch == branch);
+      _loadedBranches.add(branch);
+      _errors[branch] = 'Cabang ini belum tersedia di database Supabase.';
+      notifyListeners();
+      return;
+    }
+
+    _loadingBranches.add(branch);
+    _errors.remove(branch);
+    notifyListeners();
+
+    try {
+      final rows = await SupabaseService.fetchMenus(idCabang: idCabang);
+      _items.removeWhere((e) => e.branch == branch);
+
+      for (final row in rows) {
+        _items.add(AdminMenuItem(
+          id: (row['id_menu'] as num).toInt(),
+          branch: branch,
+          name: row['nama_menu']?.toString() ?? '',
+          category: row['kategori_menu']?.toString() ?? 'Makanan',
+          price: (row['harga'] as num?)?.toInt() ?? 0,
+          description: row['deskripsi']?.toString() ?? '',
+          available: row['status']?.toString() == 'Tersedia',
+          photoUrl: row['foto']?.toString(),
+        ));
+      }
+
+      _loadedBranches.add(branch);
+    } catch (e) {
+      _errors[branch] = 'Gagal memuat menu: $e';
+    } finally {
+      _loadingBranches.remove(branch);
+      notifyListeners();
+    }
+  }
+
+  Future<void> add({
     required String branch,
     required String name,
     required String category,
     required int price,
     required String description,
     required bool available,
-  }) {
+    String? photoUrl,
+  }) async {
+    final idCabang = branchIdOf(branch);
+    if (idCabang == null) {
+      throw Exception('Cabang ini belum terdaftar di database.');
+    }
+
+    final row = await SupabaseService.insertMenu(
+      idCabang: idCabang,
+      namaMenu: name,
+      kategori: category,
+      harga: price,
+      deskripsi: description,
+      photo: photoUrl,
+      status: available ? 'Tersedia' : 'Disembunyikan',
+    );
+
     _items.add(AdminMenuItem(
-      id: _nextId++,
+      id: (row['id_menu'] as num).toInt(),
       branch: branch,
       name: name,
       category: category,
       price: price,
       description: description,
       available: available,
+      photoUrl: row['foto']?.toString() ?? photoUrl,
     ));
     notifyListeners();
   }
 
-  void update(
+  Future<void> update(
       AdminMenuItem item, {
         required String name,
         required String category,
         required int price,
         required String description,
         required bool available,
-      }) {
+        String? photoUrl,
+      }) async {
+    final row = await SupabaseService.updateMenu(
+      idMenu: item.id,
+      namaMenu: name,
+      kategori: category,
+      harga: price,
+      deskripsi: description,
+      photo: photoUrl,
+      status: available ? 'Tersedia' : 'Disembunyikan',
+    );
+
     item.name = name;
     item.category = category;
     item.price = price;
     item.description = description;
     item.available = available;
+    item.photoUrl = row['foto']?.toString() ?? item.photoUrl;
     notifyListeners();
   }
 
-  void remove(AdminMenuItem item) {
+  Future<void> remove(AdminMenuItem item) async {
+    await SupabaseService.deleteMenu(item.id);
     _items.remove(item);
     notifyListeners();
   }
@@ -1108,6 +1182,12 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
   int _page = 0;
 
   @override
+  void initState() {
+    super.initState();
+    adminMenuStore.loadBranch(widget.branch);
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
@@ -1150,6 +1230,19 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (item.photoUrl != null && item.photoUrl!.isNotEmpty) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    item.photoUrl!,
+                    height: 150,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               infoRow('Kategori', item.category),
               infoRow('Harga satuan', rupiah(item.price)),
               infoRow('Status', item.available ? 'Tersedia' : 'Disembunyikan'),
@@ -1167,7 +1260,7 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
     );
   }
 
-  void _confirmDelete(AdminMenuItem item) {
+  Future<void> _confirmDelete(AdminMenuItem item) async {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1179,10 +1272,14 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
             child: const Text('Batal'),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(dialogContext);
-              adminMenuStore.remove(item);
-              _toast('Menu berhasil dihapus');
+              try {
+                await adminMenuStore.remove(item);
+                if (mounted) _toast('Menu berhasil dihapus');
+              } catch (e) {
+                if (mounted) _toast('Gagal menghapus menu: $e');
+              }
             },
             child: const Text('Hapus'),
           ),
@@ -1430,6 +1527,13 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                         ],
                       ),
                     ),
+                    IconButton(
+                      tooltip: 'Muat ulang menu',
+                      onPressed: () => adminMenuStore.loadBranch(
+                        widget.branch, forceRefresh: true,
+                      ),
+                      icon: const Icon(Icons.refresh, color: kGreen),
+                    ),
                     ElevatedButton(
                       onPressed: () => _openForm(),
                       style: ElevatedButton.styleFrom(
@@ -1445,7 +1549,18 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
+                if (adminMenuStore.isLoading(widget.branch))
+                  const LinearProgressIndicator(color: kGreen),
+                if (adminMenuStore.errorOf(widget.branch) != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      adminMenuStore.errorOf(widget.branch)!,
+                      style: const TextStyle(color: Colors.red, fontSize: 12),
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 if (narrow) ...[
                   searchField,
                   const SizedBox(height: 10),
@@ -1498,12 +1613,15 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                             children: [
                               _tableHeader(),
                               if (rows.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(32),
+                                Padding(
+                                  padding: const EdgeInsets.all(32),
                                   child: Text(
-                                    'Tidak ada menu yang cocok.',
-                                    style:
-                                    TextStyle(fontSize: 12, color: kMuted),
+                                    adminMenuStore.isLoading(widget.branch)
+                                        ? 'Memuat data menu...'
+                                        : 'Tidak ada menu yang cocok.',
+                                    style: const TextStyle(
+                                      fontSize: 12, color: kMuted,
+                                    ),
                                   ),
                                 )
                               else
@@ -1607,6 +1725,10 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
   late final TextEditingController _desc;
   late String _category;
   late bool _available;
+  final ImagePicker _imagePicker = ImagePicker();
+  XFile? _selectedImage;
+  Uint8List? _previewBytes;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -1627,34 +1749,81 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
     super.dispose();
   }
 
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    final name = _name.text.trim();
-    final price = int.parse(_price.text.trim());
-    final desc = _desc.text.trim();
-
-    final it = widget.item;
-    if (it == null) {
-      adminMenuStore.add(
-        branch: widget.branch,
-        name: name,
-        category: _category,
-        price: price,
-        description: desc,
-        available: _available,
+  Future<void> _pickImage() async {
+    try {
+      final image = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 1600,
       );
-    } else {
-      adminMenuStore.update(
-        it,
-        name: name,
-        category: _category,
-        price: price,
-        description: desc,
-        available: _available,
-      );
+      if (image != null && mounted) {
+        final bytes = await image.readAsBytes();
+        if (!mounted) return;
+        setState(() {
+          _selectedImage = image;
+          _previewBytes = bytes;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memilih foto: $e')),
+        );
+      }
     }
-    Navigator.pop(context, true);
+  }
+
+  Future<void> _save() async {
+    if (_saving || !(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() => _saving = true);
+
+    try {
+      final name = _name.text.trim();
+      final price = int.parse(_price.text.trim());
+      final desc = _desc.text.trim();
+      String? photoUrl;
+
+      // Foto lama tetap dipakai jika pengguna tidak memilih foto baru.
+      if (_selectedImage != null) {
+        photoUrl = await SupabaseService.uploadMenuPicture(
+          imageFile: _selectedImage!,
+        );
+      }
+
+      final it = widget.item;
+      if (it == null) {
+        await adminMenuStore.add(
+          branch: widget.branch,
+          name: name,
+          category: _category,
+          price: price,
+          description: desc,
+          available: _available,
+          photoUrl: photoUrl,
+        );
+      } else {
+        await adminMenuStore.update(
+          it,
+          name: name,
+          category: _category,
+          price: price,
+          description: desc,
+          available: _available,
+          photoUrl: photoUrl,
+        );
+      }
+
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menyimpan menu: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   InputDecoration _dec(String label) => InputDecoration(
@@ -1710,6 +1879,55 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
                   maxLines: 3,
                   decoration: _dec('Deskripsi'),
                 ),
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Foto menu',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: kGreen,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (_selectedImage != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      // Preview foto yang dipilih dari galeri.
+                      // Dibaca dari XFile agar tidak bergantung pada path lokal.
+                      _previewBytes ?? Uint8List(0),
+                      height: 150,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                    ),
+                  )
+                else if (widget.item?.photoUrl != null &&
+                    widget.item!.photoUrl!.isNotEmpty)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      widget.item!.photoUrl!,
+                      height: 150,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        height: 90,
+                        alignment: Alignment.center,
+                        color: const Color(0xFFF7F7F5),
+                        child: const Text('Foto tidak dapat dimuat'),
+                      ),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : _pickImage,
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: Text(_selectedImage == null
+                      ? 'Pilih foto dari galeri'
+                      : 'Ganti foto'),
+                ),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1737,7 +1955,14 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
             backgroundColor: kGreen,
             foregroundColor: Colors.white,
           ),
-          child: const Text('Simpan'),
+          child: _saving
+              ? const SizedBox(
+            width: 18, height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2, color: Colors.white,
+            ),
+          )
+              : const Text('Simpan'),
         ),
       ],
     );
