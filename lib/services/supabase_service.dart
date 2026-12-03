@@ -530,6 +530,8 @@ class SupabaseService {
       throw Exception('Supabase belum dikonfigurasi.');
     }
 
+
+
     try {
       final row = await client
           .from('menu')
@@ -994,6 +996,8 @@ class SupabaseService {
       return {};
     }
   }
+
+
 
   static Future<int> resolveBranchId(String branchName) async {
     if (!isInitialized) return 1;
