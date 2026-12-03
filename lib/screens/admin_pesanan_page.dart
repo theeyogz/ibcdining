@@ -1,16 +1,11 @@
+import 'dart:async';
 import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
-
-// ============================================================
-// CATATAN: semua nama selain AdminPesananPage diawali "_"
-// (privat). Dart tidak mengizinkan nama privat terlihat di file
-// lain, sehingga TIDAK MUNGKIN bentrok dengan common.dart,
-// admin_screens.dart, atau file lain di project.
-// ============================================================
+import '../services/supabase_service.dart';
 
 // ------------------------------------------------------------
-// 1. MODEL DATA
+// 1. MODEL DATA & STATUS ENUM
 // ------------------------------------------------------------
 
 enum _Status {
@@ -22,10 +17,8 @@ enum _Status {
   dibatalkan,
 }
 
-/// Urutan alur normal pesanan (untuk timeline di modal).
 const List<_Status> _alur = [
   _Status.sedangDibayar,
-  _Status.pembayaranBerhasil,
   _Status.sedangDiproses,
   _Status.pesananSiap,
   _Status.diambil,
@@ -35,15 +28,15 @@ extension _StatusX on _Status {
   String get label {
     switch (this) {
       case _Status.sedangDibayar:
-        return 'Sedang Dibayar';
+        return 'Menunggu Pembayaran';
       case _Status.pembayaranBerhasil:
         return 'Pembayaran Berhasil';
       case _Status.sedangDiproses:
-        return 'Sedang Diproses';
+        return 'Pesanan Disiapkan';
       case _Status.pesananSiap:
-        return 'Pesanan Siap';
+        return 'Siap Diambil';
       case _Status.diambil:
-        return 'Diambil';
+        return 'Selesai / Diambil';
       case _Status.dibatalkan:
         return 'Dibatalkan';
     }
@@ -52,11 +45,11 @@ extension _StatusX on _Status {
   Color get color {
     switch (this) {
       case _Status.sedangDibayar:
-        return Colors.deepPurple;
+        return Colors.orange;
       case _Status.pembayaranBerhasil:
         return Colors.teal;
       case _Status.sedangDiproses:
-        return Colors.orange;
+        return Colors.deepPurple;
       case _Status.pesananSiap:
         return Colors.blue;
       case _Status.diambil:
@@ -84,7 +77,6 @@ extension _StatusX on _Status {
   }
 
   /// Status berikutnya yang boleh dipilih ADMIN.
-  /// sedangDibayar & dibatalkan -> null (diatur otomatis oleh sistem).
   _Status? get next {
     switch (this) {
       case _Status.pembayaranBerhasil:
@@ -103,11 +95,46 @@ extension _StatusX on _Status {
       case _Status.pembayaranBerhasil:
         return 'Proses Pesanan';
       case _Status.sedangDiproses:
-        return 'Tandai Siap';
+        return 'Tandai Siap Diambil';
       case _Status.pesananSiap:
-        return 'Tandai Diambil';
+        return 'Tandai Selesai / Diambil';
       default:
         return null;
+    }
+  }
+
+  String toDbString() {
+    switch (this) {
+      case _Status.sedangDibayar:
+        return 'Menunggu Pembayaran';
+      case _Status.pembayaranBerhasil:
+      case _Status.sedangDiproses:
+        return 'Pesanan disiapkan';
+      case _Status.pesananSiap:
+        return 'Pesanan siap diambil';
+      case _Status.diambil:
+        return 'Selesai';
+      case _Status.dibatalkan:
+        return 'Dibatalkan';
+    }
+  }
+
+  static _Status fromDbString(String? dbStatus) {
+    if (dbStatus == null) return _Status.sedangDibayar;
+    switch (dbStatus) {
+      case 'Menunggu Pembayaran':
+        return _Status.sedangDibayar;
+      case 'Pesanan disiapkan':
+        return _Status.sedangDiproses;
+      case 'Pesanan siap diambil':
+        return _Status.pesananSiap;
+      case 'Pesanan diambil':
+      case 'Selesai':
+        return _Status.diambil;
+      case 'Dibatalkan':
+        return _Status.dibatalkan;
+      default:
+        return _Status.sedangDibayar;
     }
   }
 }
@@ -129,32 +156,31 @@ class _Item {
 }
 
 class _Order {
+  final int? rawIdPickup;
   final String noPesanan;
   final String namaPelanggan;
   final String jamAmbil;
   final String metodeBayar;
+  final int total;
+  final DateTime createdAt;
+  final DateTime payDeadline;
   final List<_Item> items;
   _Status status;
 
   _Order({
+    this.rawIdPickup,
     required this.noPesanan,
     required this.namaPelanggan,
     required this.jamAmbil,
     required this.metodeBayar,
+    required this.total,
+    required this.createdAt,
+    required this.payDeadline,
     required this.items,
     required this.status,
   });
-
-  int get total {
-    int sum = 0;
-    for (final item in items) {
-      sum += item.subtotal;
-    }
-    return sum;
-  }
 }
 
-/// Format angka menjadi "Rp 15.000"
 String _formatRupiah(int value) {
   final s = value.toString();
   final buf = StringBuffer();
@@ -166,7 +192,7 @@ String _formatRupiah(int value) {
 }
 
 // ------------------------------------------------------------
-// 2. HALAMAN ADMIN - PESANAN (PICKUP)
+// 2. HALAMAN ADMIN - PESANAN (PICKUP INTEGRASI SUPABASE)
 // ------------------------------------------------------------
 
 class AdminPesananPage extends StatefulWidget {
@@ -177,97 +203,138 @@ class AdminPesananPage extends StatefulWidget {
 }
 
 class _AdminPesananPageState extends State<AdminPesananPage> {
-  // Data contoh. Ganti dengan data dari Firebase/API milikmu.
-  final List<_Order> _orders = [
-    _Order(
-      noPesanan: 'ORD-001',
-      namaPelanggan: 'Budi Santoso',
-      jamAmbil: '10:30',
-      metodeBayar: 'QRIS',
-      status: _Status.sedangDibayar,
-      items: const [
-        _Item(nama: 'Kopi Susu', qty: 2, hargaSatuan: 18000, catatan: 'Less sugar'),
-        _Item(nama: 'Roti Bakar', qty: 1, hargaSatuan: 15000),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-002',
-      namaPelanggan: 'Siti Aminah',
-      jamAmbil: '10:45',
-      metodeBayar: 'Transfer Bank',
-      status: _Status.pembayaranBerhasil,
-      items: const [
-        _Item(nama: 'Matcha Latte', qty: 1, hargaSatuan: 22000, catatan: 'Es banyak'),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-003',
-      namaPelanggan: 'Andi Wijaya',
-      jamAmbil: '11:00',
-      metodeBayar: 'Kartu Kredit',
-      status: _Status.diambil,
-      items: const [
-        _Item(nama: 'Nasi Goreng', qty: 2, hargaSatuan: 25000),
-        _Item(nama: 'Es Teh', qty: 2, hargaSatuan: 6000),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-004',
-      namaPelanggan: 'Dewi Lestari',
-      jamAmbil: '11:15',
-      metodeBayar: 'QRIS',
-      status: _Status.sedangDiproses,
-      items: const [
-        _Item(nama: 'Croissant', qty: 3, hargaSatuan: 17000),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-005',
-      namaPelanggan: 'Rizky Pratama',
-      jamAmbil: '11:30',
-      metodeBayar: 'QRIS',
-      status: _Status.sedangDiproses,
-      items: const [
-        _Item(nama: 'Americano', qty: 1, hargaSatuan: 16000),
-        _Item(nama: 'Donat', qty: 2, hargaSatuan: 8000, catatan: 'Dipisah kemasan'),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-006',
-      namaPelanggan: 'Maya Putri',
-      jamAmbil: '11:45',
-      metodeBayar: 'Transfer Bank',
-      status: _Status.pesananSiap,
-      items: const [
-        _Item(nama: 'Mie Goreng', qty: 1, hargaSatuan: 20000),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-007',
-      namaPelanggan: 'Fajar Nugroho',
-      jamAmbil: '12:00',
-      metodeBayar: 'Kartu Kredit',
-      status: _Status.sedangDibayar,
-      items: const [
-        _Item(nama: 'Latte', qty: 2, hargaSatuan: 20000),
-      ],
-    ),
-    _Order(
-      noPesanan: 'ORD-008',
-      namaPelanggan: 'Lina Marlina',
-      jamAmbil: '12:15',
-      metodeBayar: 'QRIS',
-      status: _Status.dibatalkan,
-      items: const [
-        _Item(nama: 'Sandwich', qty: 1, hargaSatuan: 24000),
-      ],
-    ),
-  ];
+  List<_Order> _orders = [];
+  bool _isLoading = false;
+  String? _errorMessage;
+  Timer? _refreshTimer;
 
-  _Status? _statusFilter; // null = semua
+  _Status? _statusFilter;
   String _query = '';
   int _page = 0;
   static const int _perPage = 5;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrders();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && !_isLoading) _loadOrders(isSilent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadOrders({bool isSilent = false}) async {
+    if (!isSilent) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    if (!SupabaseService.isInitialized) {
+      if (mounted && !isSilent) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Database Supabase belum dikonfigurasi.';
+          _orders = [];
+        });
+      }
+      return;
+    }
+
+    try {
+      final rows = await SupabaseService.fetchAdminPickupOrders();
+      final List<_Order> loaded = [];
+
+      for (final row in rows) {
+        final idPickup = (row['id_pickup'] as num?)?.toInt();
+        final kode = row['kode_pesanan']?.toString() ?? 'ORD-$idPickup';
+        final pengambil = row['nama_pengambil']?.toString() ?? 'Pelanggan';
+        final total = (row['total_harga'] as num?)?.toInt() ?? 0;
+        final jamPickup = row['waktu_pickup']?.toString() ?? '12:00';
+        final dbStatus = row['status']?.toString();
+
+        final detailsRaw = row['detail_pickup'] as List<dynamic>? ?? [];
+        final items = detailsRaw.map((d) {
+          final dMap = d as Map<String, dynamic>;
+          final menuObj = dMap['menu'] as Map<String, dynamic>?;
+          final namaMenu = menuObj?['nama_menu'] ?? 'Menu';
+          final qty = (dMap['jumlah'] as num?)?.toInt() ?? 1;
+          final hargaSatuan = (dMap['harga_satuan'] as num?)?.toInt() ?? 0;
+          final catatan = dMap['catatan']?.toString();
+          return _Item(
+            nama: namaMenu,
+            qty: qty,
+            hargaSatuan: hargaSatuan,
+            catatan: catatan,
+          );
+        }).toList();
+
+        final pmbRaw = row['pembayaran'] as List<dynamic>? ?? [];
+        String metodeBayar = 'QRIS';
+        DateTime? deadline;
+
+        if (pmbRaw.isNotEmpty) {
+          final pMap = pmbRaw.first as Map<String, dynamic>;
+          metodeBayar = pMap['jenis_pembayaran']?.toString() ?? 'QRIS';
+          final rawDeadline = pMap['batas_waktu_bayar']?.toString();
+          if (rawDeadline != null) {
+            deadline = DateTime.tryParse(rawDeadline);
+          }
+        }
+
+        final rawTgl = row['tanggal']?.toString();
+        final created = rawTgl != null ? (DateTime.tryParse(rawTgl) ?? DateTime.now()) : DateTime.now();
+        deadline ??= created.add(const Duration(minutes: 15));
+
+        var status = _StatusX.fromDbString(dbStatus);
+
+        if (status == _Status.sedangDibayar && DateTime.now().isAfter(deadline)) {
+          status = _Status.dibatalkan;
+          if (idPickup != null) {
+            SupabaseService.updatePickupOrderStatus(
+              idPickup: idPickup,
+              newStatus: 'Dibatalkan',
+            );
+          }
+        }
+
+        loaded.add(_Order(
+          rawIdPickup: idPickup,
+          noPesanan: kode,
+          namaPelanggan: pengambil,
+          jamAmbil: jamPickup,
+          metodeBayar: metodeBayar,
+          total: total,
+          createdAt: created,
+          payDeadline: deadline,
+          items: items,
+          status: status,
+        ));
+      }
+
+      if (mounted) {
+        setState(() {
+          _orders = loaded;
+          _isLoading = false;
+          _errorMessage = null;
+        });
+      }
+    } catch (e) {
+      debugPrint('[AdminPesananPage] Error: $e');
+      if (mounted && !isSilent) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Gagal memuat pesanan dari Supabase: $e';
+        });
+      }
+    }
+  }
 
   List<_Order> get _filtered {
     final q = _query.toLowerCase();
@@ -302,18 +369,63 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
     return n;
   }
 
-  void _ubahStatus(_Order order) {
+  Future<void> _ubahStatus(_Order order) async {
     final next = order.status.next;
     if (next == null) return;
+
+    final oldStatus = order.status;
     setState(() {
       order.status = next;
-      if (_page >= _pageCount) _page = _pageCount - 1;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${order.noPesanan} → ${next.label}')),
-    );
-    // TODO: kirim perubahan status ke backend (Firestore/API) di sini
-    // supaya tampilan pelanggan ikut berubah.
+
+    if (order.rawIdPickup != null && SupabaseService.isInitialized) {
+      try {
+        await SupabaseService.updatePickupOrderStatus(
+          idPickup: order.rawIdPickup!,
+          newStatus: next.toDbString(),
+        );
+      } catch (e) {
+        debugPrint('Gagal update status di Supabase: $e');
+        setState(() {
+          order.status = oldStatus;
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Gagal memperbarui status: $e')),
+          );
+        }
+        return;
+      }
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${order.noPesanan} → ${next.label}')),
+      );
+    }
+  }
+
+  Future<void> _batalkanPesanan(_Order order) async {
+    setState(() {
+      order.status = _Status.dibatalkan;
+    });
+
+    if (order.rawIdPickup != null && SupabaseService.isInitialized) {
+      try {
+        await SupabaseService.updatePickupOrderStatus(
+          idPickup: order.rawIdPickup!,
+          newStatus: 'Dibatalkan',
+        );
+      } catch (e) {
+        debugPrint('Gagal batalkan pesanan di Supabase: $e');
+      }
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Pesanan ${order.noPesanan} dibatalkan')),
+      );
+    }
   }
 
   void _lihatDetail(_Order order) {
@@ -326,6 +438,7 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
       builder: (_) => _DetailSheet(
         order: order,
         onUbahStatus: () => _ubahStatus(order),
+        onBatalkan: () => _batalkanPesanan(order),
       ),
     );
   }
@@ -335,7 +448,16 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
     final items = _pageItems;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Pesanan (Pickup)')),
+      appBar: AppBar(
+        title: const Text('Pesanan Pickup'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Pesanan',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => _loadOrders(),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           // ---------- Pencarian ----------
@@ -360,7 +482,7 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
           // ---------- Filter status ----------
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               children: [
                 _filterChip('Semua', null),
@@ -369,27 +491,64 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
             ),
           ),
 
-          // ---------- Tabel ----------
+          // ---------- Tabel Pesanan ----------
           Expanded(
-            child: items.isEmpty
-                ? const Center(child: Text('Tidak ada pesanan ditemukan'))
-                : SingleChildScrollView(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  columns: const [
-                    DataColumn(label: Text('No. Pesanan')),
-                    DataColumn(label: Text('Pelanggan')),
-                    DataColumn(label: Text('Jam Ambil')),
-                    DataColumn(label: Text('Total')),
-                    DataColumn(label: Text('Bayar')),
-                    DataColumn(label: Text('Status')),
-                    DataColumn(label: Text('Aksi')),
-                  ],
-                  rows: items.map(_buildRow).toList(),
-                ),
-              ),
-            ),
+            child: _isLoading
+                ? const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CircularProgressIndicator(color: Colors.deepPurple),
+                        SizedBox(height: 12),
+                        Text('Memuat pesanan dari Supabase...',
+                            style: TextStyle(color: Colors.grey)),
+                      ],
+                    ),
+                  )
+                : _errorMessage != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.error_outline,
+                                  size: 48, color: Colors.red),
+                              const SizedBox(height: 12),
+                              Text(_errorMessage!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.red)),
+                              const SizedBox(height: 16),
+                              ElevatedButton.icon(
+                                onPressed: () => _loadOrders(),
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Coba Lagi'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : items.isEmpty
+                        ? const Center(
+                            child: Text('Tidak ada pesanan ditemukan'))
+                        : SingleChildScrollView(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: DataTable(
+                                columns: const [
+                                  DataColumn(label: Text('No. Pesanan')),
+                                  DataColumn(label: Text('Pelanggan')),
+                                  DataColumn(label: Text('Jam Ambil')),
+                                  DataColumn(label: Text('Total')),
+                                  DataColumn(label: Text('Metode Bayar')),
+                                  DataColumn(label: Text('Status')),
+                                  DataColumn(label: Text('Hitung Mundur')),
+                                  DataColumn(label: Text('Aksi')),
+                                ],
+                                rows: items.map(_buildRow).toList(),
+                              ),
+                            ),
+                          ),
           ),
 
           // ---------- Pagination ----------
@@ -422,6 +581,11 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
       DataCell(Text(_formatRupiah(o.total))),
       DataCell(Text(o.metodeBayar)),
       DataCell(_StatusBadge(status: o.status)),
+      DataCell(
+        o.status == _Status.sedangDibayar
+            ? _AdminCountdown(deadline: o.payDeadline)
+            : const Text('-', style: TextStyle(color: Colors.grey)),
+      ),
       DataCell(Row(
         children: [
           TextButton(
@@ -445,10 +609,10 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
             onPressed: _page > 0 ? () => setState(() => _page--) : null,
             icon: const Icon(Icons.chevron_left),
           ),
-          Text('Halaman ${_page + 1} dari $_pageCount'),
+          Text('Halaman ${_page + 1} dari ${_pageCount == 0 ? 1 : _pageCount}'),
           IconButton(
             onPressed:
-            _page < _pageCount - 1 ? () => setState(() => _page++) : null,
+                _page < _pageCount - 1 ? () => setState(() => _page++) : null,
             icon: const Icon(Icons.chevron_right),
           ),
         ],
@@ -458,8 +622,78 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
 }
 
 // ------------------------------------------------------------
-// 3. WIDGET PENDUKUNG
+// 3. WIDGET PENDUKUNG & TIMER
 // ------------------------------------------------------------
+
+class _AdminCountdown extends StatefulWidget {
+  final DateTime deadline;
+
+  const _AdminCountdown({required this.deadline});
+
+  @override
+  State<_AdminCountdown> createState() => _AdminCountdownState();
+}
+
+class _AdminCountdownState extends State<_AdminCountdown> {
+  Timer? _timer;
+  late Duration _left;
+
+  void _tick() {
+    _left = widget.deadline.difference(DateTime.now());
+    if (_left.isNegative) _left = Duration.zero;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _tick();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(_tick);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = _left.inMinutes.toString().padLeft(2, '0');
+    final s = (_left.inSeconds % 60).toString().padLeft(2, '0');
+    final isDanger = _left.inMinutes < 3;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isDanger
+            ? Colors.red.withValues(alpha: 0.15)
+            : Colors.amber.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.timer_outlined,
+            size: 14,
+            color: isDanger ? Colors.red : Colors.orange[800],
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '$m:$s',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: isDanger ? Colors.red : Colors.orange[800],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _StatusBadge extends StatelessWidget {
   final _Status status;
@@ -470,7 +704,7 @@ class _StatusBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: status.color.withAlpha(38), // ~15% transparan
+        color: status.color.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -492,7 +726,6 @@ class _StatusBadge extends StatelessWidget {
   }
 }
 
-/// Isi kolom "Aksi": tombol (admin), teks tunggu (sistem), atau ikon final.
 class _AksiStatus extends StatelessWidget {
   final _Order order;
   final VoidCallback onUbah;
@@ -500,18 +733,23 @@ class _AksiStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (order.status == _Status.sedangDibayar) {
+      return const SizedBox.shrink();
+    }
     final label = order.status.actionLabel;
     if (label != null) {
-      return ElevatedButton(onPressed: onUbah, child: Text(label));
+      return ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF19352B),
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+        onPressed: onUbah,
+        child: Text(label, style: const TextStyle(fontSize: 12)),
+      );
     }
     if (order.status == _Status.diambil) {
       return const Icon(Icons.check_circle, color: Colors.green);
-    }
-    if (order.status == _Status.sedangDibayar) {
-      return const Text(
-        'Menunggu pelanggan',
-        style: TextStyle(fontStyle: FontStyle.italic, color: Colors.grey),
-      );
     }
     return const Text(
       'Batal otomatis',
@@ -520,7 +758,6 @@ class _AksiStatus extends StatelessWidget {
   }
 }
 
-/// Garis waktu alur pesanan (di dalam modal detail).
 class _Timeline extends StatelessWidget {
   final _Status status;
   const _Timeline({required this.status});
@@ -532,12 +769,12 @@ class _Timeline extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.red.withAlpha(26), // ~10% transparan
+          color: Colors.red.withValues(alpha: 0.15),
           borderRadius: BorderRadius.circular(12),
         ),
         child: const Text(
-          'Pesanan dibatalkan otomatis karena batas waktu pembayaran habis.',
-          style: TextStyle(color: Colors.red),
+          'Pesanan dibatalkan otomatis karena batas waktu pembayaran (15 menit) habis.',
+          style: TextStyle(color: Colors.red, fontWeight: FontWeight.w500),
         ),
       );
     }
@@ -554,8 +791,8 @@ class _Timeline extends StatelessWidget {
                   i < current
                       ? Icons.check_circle
                       : (i == current
-                      ? Icons.radio_button_checked
-                      : Icons.circle_outlined),
+                          ? Icons.radio_button_checked
+                          : Icons.circle_outlined),
                   color: i < current
                       ? Colors.green
                       : (i == current ? _alur[i].color : Colors.grey),
@@ -567,7 +804,7 @@ class _Timeline extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight:
-                    i == current ? FontWeight.bold : FontWeight.normal,
+                        i == current ? FontWeight.bold : FontWeight.normal,
                     color: i > current ? Colors.grey : null,
                   ),
                 ),
@@ -579,11 +816,16 @@ class _Timeline extends StatelessWidget {
   }
 }
 
-/// Modal detail pesanan (dibuka dari tombol "Lihat").
 class _DetailSheet extends StatelessWidget {
   final _Order order;
   final VoidCallback onUbahStatus;
-  const _DetailSheet({required this.order, required this.onUbahStatus});
+  final VoidCallback onBatalkan;
+
+  const _DetailSheet({
+    required this.order,
+    required this.onUbahStatus,
+    required this.onBatalkan,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -604,7 +846,9 @@ class _DetailSheet extends StatelessWidget {
                 children: [
                   Text(
                     order.noPesanan,
-                    style: Theme.of(context).textTheme.titleLarge,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                   ),
                   _StatusBadge(status: order.status),
                 ],
@@ -612,12 +856,12 @@ class _DetailSheet extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 '${order.namaPelanggan} • Ambil ${order.jamAmbil} • ${order.metodeBayar}',
+                style: const TextStyle(color: Colors.grey),
               ),
               const SizedBox(height: 16),
               _Timeline(status: order.status),
               const Divider(height: 24),
 
-              // Daftar item: qty × harga satuan, catatan, subtotal
               Expanded(
                 child: ListView.separated(
                   controller: scrollController,
@@ -664,29 +908,52 @@ class _DetailSheet extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Total',
+                    'Total Pembayaran',
                     style:
-                    TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   Text(
                     _formatRupiah(order.total),
                     style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF19352B)),
                   ),
                 ],
               ),
 
               if (actionLabel != null) ...[
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onUbahStatus();
-                    },
-                    child: Text(actionLabel),
-                  ),
+                Row(
+                  children: [
+                    if (order.status == _Status.sedangDibayar) ...[
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          side: const BorderSide(color: Colors.red),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onBatalkan();
+                        },
+                        child: const Text('Batalkan'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF19352B),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onUbahStatus();
+                        },
+                        child: Text(actionLabel),
+                      ),
+                    ),
+                  ],
                 ),
               ],
               const SafeArea(top: false, child: SizedBox(height: 4)),
