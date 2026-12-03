@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 // ==========================================
@@ -53,6 +54,175 @@ String fmtTime(TimeOfDay t) => '${_two(t.hour)}:${_two(t.minute)} WIB';
 
 String fmtDateTime(DateTime d) =>
     '${_two(d.day)}/${_two(d.month)}/${d.year} ${_two(d.hour)}:${_two(d.minute)}';
+
+/// Modal Picker Scrollable Dua Roda (Jam & Menit Kelipatan 15: 09:00 - 22:00 WIB)
+Future<TimeOfDay?> showScrollable15MinTimePicker({
+  required BuildContext context,
+  TimeOfDay? initialTime,
+  int startHour = 9,
+  int endHour = 22,
+}) async {
+  final List<int> hours = List.generate(endHour - startHour + 1, (i) => startHour + i);
+  final List<int> minutes = [0, 15, 30, 45];
+
+  int initHourIndex = 0;
+  int initMinuteIndex = 0;
+
+  if (initialTime != null) {
+    final hIndex = hours.indexOf(initialTime.hour);
+    if (hIndex != -1) initHourIndex = hIndex;
+
+    final m = initialTime.minute;
+    if (m < 8) {
+      initMinuteIndex = 0;
+    } else if (m < 23) {
+      initMinuteIndex = 1;
+    } else if (m < 38) {
+      initMinuteIndex = 2;
+    } else {
+      initMinuteIndex = 3;
+    }
+  }
+
+  int selectedHour = hours[initHourIndex];
+  int selectedMinute = minutes[initMinuteIndex];
+
+  return await showModalBottomSheet<TimeOfDay>(
+    context: context,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (context, setStateModal) {
+          return Container(
+            height: 310,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, null),
+                        child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+                      ),
+                      const Text(
+                        'Pilih Waktu',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: kGreen,
+                        ),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kGreen,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        ),
+                        onPressed: () {
+                          final m = (selectedHour == endHour) ? 0 : selectedMinute;
+                          Navigator.pop(ctx, TimeOfDay(hour: selectedHour, minute: m));
+                        },
+                        child: const Text('Pilih'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // Roda Jam (09 - 22)
+                      Expanded(
+                        child: CupertinoPicker(
+                          itemExtent: 44,
+                          scrollController: FixedExtentScrollController(initialItem: initHourIndex),
+                          onSelectedItemChanged: (index) {
+                            setStateModal(() {
+                              selectedHour = hours[index];
+                            });
+                          },
+                          children: hours.map((h) {
+                            return Center(
+                              child: Text(
+                                h.toString().padLeft(2, '0'),
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                  color: kGreen,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+
+                      const Text(
+                        ':',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: kGreen,
+                        ),
+                      ),
+
+                      // Roda Menit (00, 15, 30, 45)
+                      Expanded(
+                        child: CupertinoPicker(
+                          itemExtent: 44,
+                          scrollController: FixedExtentScrollController(initialItem: initMinuteIndex),
+                          onSelectedItemChanged: (index) {
+                            setStateModal(() {
+                              selectedMinute = minutes[index];
+                            });
+                          },
+                          children: minutes.map((m) {
+                            final disabled = selectedHour == endHour && m > 0;
+                            return Center(
+                              child: Text(
+                                m.toString().padLeft(2, '0'),
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                  color: disabled ? Colors.grey : kGreen,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+
+                      const Padding(
+                        padding: EdgeInsets.only(right: 16),
+                        child: Text(
+                          'WIB',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: kMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
 
 // ---------- MODEL ----------
 class DemoUser {

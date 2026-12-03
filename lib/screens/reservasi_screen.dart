@@ -712,13 +712,9 @@ class _ReservasiViewState extends State<ReservasiView> {
   }
 
   Future<void> _pickEventTime() async {
-    final picked = await showTimePicker(
+    final picked = await showScrollable15MinTimePicker(
       context: context,
       initialTime: _eventTime ?? const TimeOfDay(hour: 12, minute: 0),
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
     );
     if (picked == null) return;
 
@@ -1004,13 +1000,9 @@ class _ReservasiViewState extends State<ReservasiView> {
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showScrollable15MinTimePicker(
       context: context,
       initialTime: _selectedTime ?? const TimeOfDay(hour: 12, minute: 0),
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
     );
     if (picked == null) return;
 

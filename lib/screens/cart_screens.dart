@@ -348,14 +348,10 @@ class _CheckoutViewState extends State<CheckoutView> {
       defaultMinute = 0;
     }
 
-    final picked = await showTimePicker(
+    final picked = await showScrollable15MinTimePicker(
       context: context,
       initialTime:
           _pickupTime ?? TimeOfDay(hour: defaultHour, minute: defaultMinute),
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
     );
     if (picked == null || !mounted) return;
 
