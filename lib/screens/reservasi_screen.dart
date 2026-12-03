@@ -1,81 +1,487 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../common.dart';
 
-// ==========================================
-// HALAMAN RESERVASI (REGULAR + BOOKING EVENT)
-// ==========================================
+class BranchOption {
+  final int id;
+  final String name;
+
+  const BranchOption({required this.id, required this.name});
+}
 
 class EventRoom {
+  final int? id;
   final String name;
   final int minCap;
   final int maxCap;
 
-  const EventRoom(this.name, this.minCap, this.maxCap);
+  const EventRoom(this.name, this.minCap, this.maxCap, {this.id});
 
   String get label => '$name ($minCap-$maxCap org)';
 }
 
 class EventPackage {
+  final int? id;
   final String name;
   final int pricePerPax;
 
-  const EventPackage(this.name, this.pricePerPax);
+  const EventPackage(this.name, this.pricePerPax, {this.id});
 
   String get label => '$name · ${rupiah(pricePerPax)}/pax';
 }
 
-// ==========================================
-// SLOT KAPASITAS RESERVASI REGULAR (SEMENTARA, DI MEMORI)
-// Kapasitas dihitung dalam jumlah orang, per cabang + tanggal + jam + area.
-// Setiap reservasi mengurangi sisa kapasitas sebesar jumlah tamunya.
-// Nanti ganti dengan data dari database (tabel reservasi).
-// ==========================================
-
 class RegularSlotStore {
-  // TODO: placeholder, ganti dengan kapasitas asli tiap area.
-  static const Map<String, int> areaCapacity = {
-    'Indoor (Non-Smoking)': 40,
-    'Indoor (Smoking)': 20,
-    'Outdoor': 30,
+  static const Map<String, int> fallbackAreaCapacity = {
+    'Indoor (Non-Smoking)': 20,
+    'Outdoor': 15,
+    'Indoor (Smoking)': 10,
   };
 
+  final Map<String, int> _branchAreaCapacity = {};
+  final Map<String, int> _branchAreaTableId = {};
   final Map<String, int> _booked = {};
 
-  static const int closeHour = 22; // restoran tutup jam 22.00
-  static const int holdHours = 2; // kursi ditahan 2 jam
+  static const int closeHour = 22;
+  static const int holdHours = 2;
 
-  // Slot dihitung per jam. Reservasi jam 21.xx menahan kursi di jam 21 dan 22
-  // (jam yang sudah lewat jam tutup tidak dihitung).
   Iterable<String> _heldKeys(
-      String branch, DateTime date, TimeOfDay time, String area) sync* {
+      int branchId, DateTime date, TimeOfDay time, String area) sync* {
     for (int h = time.hour; h < time.hour + holdHours && h < closeHour; h++) {
-      yield '$branch|${date.year}-${date.month}-${date.day}|$h|$area';
+      yield '$branchId|${date.year}-${date.month}-${date.day}|$h|$area';
     }
   }
 
-  int capacityOf(String area) => areaCapacity[area] ?? 0;
+  void setTableDataFromDb({
+    required int branchId,
+    required String area,
+    required int totalCapacity,
+    int? sampleTableId,
+  }) {
+    _branchAreaCapacity['$branchId|$area'] = totalCapacity;
+    if (sampleTableId != null) {
+      _branchAreaTableId['$branchId|$area'] = sampleTableId;
+    }
+  }
 
-  // Sisa kapasitas = kapasitas dikurangi jam terpadat di antara jam yang ditahan.
-  int remaining(String branch, DateTime date, TimeOfDay time, String area) {
+  int? tableIdFor(int branchId, String area) =>
+      _branchAreaTableId['$branchId|$area'];
+
+  int capacityOf(String area, {int? branchId}) {
+    if (branchId != null) {
+      final cap = _branchAreaCapacity['$branchId|$area'];
+      if (cap != null) return cap;
+    }
+    return fallbackAreaCapacity[area] ?? 0;
+  }
+
+  int remaining(int branchId, DateTime date, TimeOfDay time, String area) {
     int busiest = 0;
-    for (final k in _heldKeys(branch, date, time, area)) {
+    for (final k in _heldKeys(branchId, date, time, area)) {
       final used = _booked[k] ?? 0;
       if (used > busiest) busiest = used;
     }
-    final left = capacityOf(area) - busiest;
+    final left = capacityOf(area, branchId: branchId) - busiest;
     return left < 0 ? 0 : left;
   }
 
-  void book(String branch, DateTime date, TimeOfDay time, String area,
+  void book(int branchId, DateTime date, TimeOfDay time, String area,
       int guests) {
-    for (final k in _heldKeys(branch, date, time, area)) {
+    for (final k in _heldKeys(branchId, date, time, area)) {
       _booked[k] = (_booked[k] ?? 0) + guests;
     }
+  }
+
+  void resetBookings() {
+    _booked.clear();
   }
 }
 
 final RegularSlotStore regularSlotStore = RegularSlotStore();
+
+class _ReservationDataService {
+  final SupabaseClient _db = Supabase.instance.client;
+
+  static const List<BranchOption> fallbackBranches = [
+    BranchOption(id: 1, name: 'IBC Jemursari-Surabaya'),
+    BranchOption(id: 2, name: 'IBC Indragiri-Surabaya'),
+    BranchOption(id: 3, name: 'IBC Manyar Kartoarjo-Surabaya'),
+  ];
+
+  static const List<EventRoom> fallbackRooms = [
+    EventRoom('Ruang Meeting', 30, 40),
+    EventRoom('Ruang VIP', 30, 50),
+    EventRoom('Ruang Pendopo', 50, 100),
+  ];
+
+  static const List<EventPackage> fallbackPackages = [
+    EventPackage('Paket Silver', 85000),
+    EventPackage('Paket Gold', 110000),
+    EventPackage('Paket Platinum', 150000),
+  ];
+
+  Future<List<BranchOption>> loadBranches() async {
+    try {
+      final rows = await _db
+          .from('cabang')
+          .select('id_cabang, nama_cabang')
+          .order('id_cabang', ascending: true);
+
+      if (rows.isNotEmpty) {
+        return rows
+            .map<BranchOption>(
+              (r) => BranchOption(
+            id: (r['id_cabang'] as num).toInt(),
+            name: r['nama_cabang'] as String,
+          ),
+        )
+            .toList();
+      }
+    } catch (_) {}
+
+    if (ibcBranches.isNotEmpty) {
+      return ibcBranches
+          .asMap()
+          .entries
+          .map((e) => BranchOption(id: e.key + 1, name: e.value))
+          .toList();
+    }
+    return fallbackBranches;
+  }
+
+  Future<void> syncRegularTablesAndSlots() async {
+    try {
+      final tableRows = await _db
+          .from('meja')
+          .select('id_meja, id_cabang, area_meja, kapasitas, status_meja')
+          .order('id_meja', ascending: true);
+
+      final Map<String, int> sumCap = {};
+      final Map<String, int> firstTableId = {};
+
+      for (final row in tableRows) {
+        final branchId = (row['id_cabang'] as num?)?.toInt();
+        final area = row['area_meja'] as String?;
+        final cap = ((row['kapasitas'] as num?) ?? 0).toInt();
+        final tableId = (row['id_meja'] as num?)?.toInt();
+        final status = (row['status_meja'] as String?) ?? '';
+
+        if (branchId == null || area == null || cap <= 0) continue;
+        if (status.toLowerCase().contains('nonaktif') ||
+            status.toLowerCase().contains('tidak')) {
+          continue;
+        }
+
+        final key = '$branchId|$area';
+        sumCap[key] = (sumCap[key] ?? 0) + cap;
+        if (tableId != null && !firstTableId.containsKey(key)) {
+          firstTableId[key] = tableId;
+        }
+      }
+
+      sumCap.forEach((key, totalCap) {
+        final parts = key.split('|');
+        final bId = int.tryParse(parts[0]);
+        final area = parts.sublist(1).join('|');
+        if (bId != null) {
+          regularSlotStore.setTableDataFromDb(
+            branchId: bId,
+            area: area,
+            totalCapacity: totalCap,
+            sampleTableId: firstTableId[key],
+          );
+        }
+      });
+    } catch (_) {}
+
+    try {
+      final rows = await _db
+          .from('reservasi')
+          .select(
+          'id_cabang, area_pilihan, tanggal_reservasi, waktu, jumlah_tamu, status_reservasi')
+          .eq('jenis_reservasi', 'Regular')
+          .neq('status_reservasi', 'Dibatalkan');
+
+      regularSlotStore.resetBookings();
+      for (final r in rows) {
+        final area = r['area_pilihan'] as String?;
+        final branchId = (r['id_cabang'] as num?)?.toInt();
+        final dateStr = r['tanggal_reservasi'] as String?;
+        final timeStr = r['waktu'] as String?;
+        final guests = ((r['jumlah_tamu'] as num?) ?? 0).toInt();
+
+        if (area == null ||
+            branchId == null ||
+            dateStr == null ||
+            timeStr == null ||
+            guests <= 0) {
+          continue;
+        }
+
+        final parsedDate = DateTime.tryParse(dateStr);
+        final timeParts = timeStr.split(':');
+        final hour = int.tryParse(timeParts.isNotEmpty ? timeParts[0] : '');
+        final minute =
+            int.tryParse(timeParts.length > 1 ? timeParts[1] : '0') ?? 0;
+
+        if (parsedDate != null && hour != null) {
+          regularSlotStore.book(
+            branchId,
+            parsedDate,
+            TimeOfDay(hour: hour, minute: minute),
+            area,
+            guests,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<List<EventRoom>> loadRooms(int branchId) async {
+    try {
+      final rows = await _db
+          .from('ruangan')
+          .select('id_ruangan, nama_ruangan, kapasitas_min, kapasitas_max')
+          .eq('id_cabang', branchId)
+          .order('id_ruangan', ascending: true);
+
+      if (rows.isNotEmpty) {
+        return rows
+            .map<EventRoom>(
+              (r) => EventRoom(
+            r['nama_ruangan'] as String,
+            ((r['kapasitas_min'] as num?) ?? 30).toInt(),
+            ((r['kapasitas_max'] as num?) ?? 100).toInt(),
+            id: (r['id_ruangan'] as num?)?.toInt(),
+          ),
+        )
+            .toList();
+      }
+    } catch (_) {}
+    return fallbackRooms;
+  }
+
+  Future<int?> _resolveRoomId(int branchId, EventRoom room) async {
+    if (room.id != null) return room.id;
+    try {
+      final row = await _db
+          .from('ruangan')
+          .select('id_ruangan')
+          .eq('id_cabang', branchId)
+          .eq('nama_ruangan', room.name)
+          .limit(1)
+          .maybeSingle();
+      final val = row?['id_ruangan'];
+      if (val is num) return val.toInt();
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<EventPackage>> loadPackages(int branchId) async {
+    try {
+      final rows = await _db
+          .from('paket_reservasi')
+          .select('id_paket, nama_paket, harga_per_pax')
+          .or('id_cabang.eq.$branchId,id_cabang.is.null');
+
+      if (rows.isNotEmpty) {
+        return rows
+            .map<EventPackage>(
+              (r) => EventPackage(
+            r['nama_paket'] as String,
+            ((r['harga_per_pax'] as num?) ?? 0).toInt(),
+            id: (r['id_paket'] as num?)?.toInt(),
+          ),
+        )
+            .toList();
+      }
+    } catch (_) {}
+    return fallbackPackages;
+  }
+
+  Future<String> nextReservationCode({String prefix = 'RSV-'}) async {
+    try {
+      final lastRow = await _db
+          .from('reservasi')
+          .select('id_reservasi')
+          .order('id_reservasi', ascending: false)
+          .limit(1)
+          .maybeSingle();
+
+      final lastId = lastRow?['id_reservasi'];
+      final nextNumber = (lastId is num ? lastId.toInt() : 0) + 1;
+      return '$prefix${nextNumber.toString().padLeft(3, '0')}';
+    } catch (_) {
+      return '$prefix${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    }
+  }
+
+  Future<int> _resolveUserId() async {
+    try {
+      final email = _db.auth.currentUser?.email;
+      if (email != null && email.isNotEmpty) {
+        final byEmail = await _db
+            .from('users')
+            .select('id_user')
+            .eq('email', email)
+            .maybeSingle();
+        final val = byEmail?['id_user'];
+        if (val is num) return val.toInt();
+      }
+    } catch (_) {}
+
+    try {
+      final firstUser = await _db
+          .from('users')
+          .select('id_user')
+          .order('id_user', ascending: true)
+          .limit(1)
+          .maybeSingle();
+      final val = firstUser?['id_user'];
+      if (val is num) return val.toInt();
+    } catch (_) {}
+
+    return 1;
+  }
+
+  String _formatIsoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+          '${d.month.toString().padLeft(2, '0')}-'
+          '${d.day.toString().padLeft(2, '0')}';
+
+  String _formatTimeDb(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:'
+          '${t.minute.toString().padLeft(2, '0')}:00';
+
+  Future<int?> insertRegularReservation({
+    required String code,
+    required int branchId,
+    required DateTime date,
+    required TimeOfDay time,
+    required int guests,
+    required String area,
+  }) async {
+    try {
+      final int userId = await _resolveUserId();
+      final int? tableId = regularSlotStore.tableIdFor(branchId, area);
+      final inserted = await _db
+          .from('reservasi')
+          .insert({
+        'kode_reservasi': code,
+        'id_user': userId,
+        'id_cabang': branchId,
+        'id_meja': tableId,
+        'jenis_reservasi': 'Regular',
+        'area_pilihan': area,
+        'tanggal_reservasi': _formatIsoDate(date),
+        'waktu': _formatTimeDb(time),
+        'jumlah_tamu': guests,
+        'total_estimasi': 0,
+        'status_reservasi': 'Reservasi Aktif',
+      })
+          .select('id_reservasi')
+          .maybeSingle();
+      final idVal = inserted?['id_reservasi'];
+      return idVal is num ? idVal.toInt() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> insertEventReservation({
+    required String code,
+    required int branchId,
+    required DateTime date,
+    required TimeOfDay time,
+    required String eventType,
+    required EventRoom room,
+    required EventPackage pkg,
+    required int portions,
+    required String notes,
+    required int totalEstimate,
+  }) async {
+    try {
+      final int userId = await _resolveUserId();
+      final int? resolvedRoomId = await _resolveRoomId(branchId, room);
+      final inserted = await _db
+          .from('reservasi')
+          .insert({
+        'kode_reservasi': code,
+        'id_user': userId,
+        'id_cabang': branchId,
+        'id_ruangan': resolvedRoomId,
+        'id_paket': pkg.id,
+        'jenis_reservasi': 'Private',
+        'jenis_acara': eventType,
+        'tanggal_reservasi': _formatIsoDate(date),
+        'waktu': _formatTimeDb(time),
+        'jumlah_tamu': portions,
+        'jumlah_porsi': portions,
+        'catatan_khusus': notes.isEmpty ? null : notes,
+        'total_estimasi': totalEstimate,
+        'status_reservasi': 'Menunggu DP',
+      })
+          .select('id_reservasi')
+          .maybeSingle();
+      final idVal = inserted?['id_reservasi'];
+      return idVal is num ? idVal.toInt() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> insertDpPayment({
+    required int reservationId,
+    required String paymentMethod,
+    required int dpAmount,
+  }) async {
+    try {
+      final ts = DateTime.now().millisecondsSinceEpoch.toString();
+      final payCode = 'PAY-${ts.substring(ts.length - 6)}';
+      final inserted = await _db
+          .from('pembayaran')
+          .insert({
+        'id_reservasi': reservationId,
+        'kode_pembayaran': payCode,
+        'jenis_pembayaran': paymentMethod,
+        'kategori_tagihan': 'DP_50',
+        'jumlah_pembayaran': dpAmount,
+        'status_pembayaran': 'Pending',
+      })
+          .select('id_pembayaran')
+          .maybeSingle();
+      final idVal = inserted?['id_pembayaran'];
+      return idVal is num ? idVal.toInt() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> markDpPaid({
+    required int reservationId,
+    int? paymentId,
+  }) async {
+    try {
+      if (paymentId != null) {
+        await _db
+            .from('pembayaran')
+            .update({'status_pembayaran': 'Berhasil'})
+            .eq('id_pembayaran', paymentId);
+      } else {
+        await _db
+            .from('pembayaran')
+            .update({'status_pembayaran': 'Berhasil'})
+            .eq('id_reservasi', reservationId)
+            .eq('kategori_tagihan', 'DP_50');
+      }
+
+      await _db
+          .from('reservasi')
+          .update({'status_reservasi': 'Reservasi Aktif'})
+          .eq('id_reservasi', reservationId);
+    } catch (_) {}
+  }
+}
 
 class ReservasiView extends StatefulWidget {
   const ReservasiView({super.key});
@@ -90,19 +496,22 @@ class _ReservasiViewState extends State<ReservasiView> {
   static const Color mutedColor = Color(0xFF78847B);
   static const Color borderColor = Color(0xFFD8E0DA);
 
+  final _ReservationDataService _dbService = _ReservationDataService();
+
   bool isBookingEvent = false;
 
   static const int _minGuests = 2;
   static const int _maxGuests = 10;
   static const int _guestStep = 2; // jumlah tamu regular harus genap
 
-  // Daftar cabang diambil dari common.dart (ibcBranches)
-  final List<String> _locations = ibcBranches;
+  List<BranchOption> _branchOptions =
+  List.of(_ReservationDataService.fallbackBranches);
+  List<String> get _locations => _branchOptions.map((b) => b.name).toList();
 
   final List<String> _tableAreas = [
     'Indoor (Non-Smoking)',
-    'Indoor (Smoking)',
     'Outdoor',
+    'Indoor (Smoking)',
   ];
 
   String? _selectedLocation;
@@ -111,7 +520,14 @@ class _ReservasiViewState extends State<ReservasiView> {
   int _guestCount = _minGuests;
   String? _selectedArea;
 
-  // Sisa kapasitas slot regular. Null jika lokasi/tanggal/waktu/area belum lengkap.
+  int _branchIdForName(String? name) {
+    if (name == null) return _branchOptions.first.id;
+    for (final b in _branchOptions) {
+      if (b.name == name) return b.id;
+    }
+    return _branchOptions.first.id;
+  }
+
   int? get _slotRemaining {
     final loc = _selectedLocation;
     final date = _selectedDate;
@@ -120,14 +536,18 @@ class _ReservasiViewState extends State<ReservasiView> {
     if (loc == null || date == null || time == null || area == null) {
       return null;
     }
-    return regularSlotStore.remaining(loc, date, time, area);
+    return regularSlotStore.remaining(
+      _branchIdForName(loc),
+      date,
+      time,
+      area,
+    );
   }
 
-  // Batas atas jumlah tamu: maksimal per reservasi atau sisa slot (yang lebih kecil).
   int get _guestLimit {
     final left = _slotRemaining;
     if (left == null) return _maxGuests;
-    final evenLeft = left - (left % _guestStep); // bulatkan turun ke genap
+    final evenLeft = left - (left % _guestStep);
     return evenLeft < _maxGuests ? evenLeft : _maxGuests;
   }
 
@@ -135,7 +555,7 @@ class _ReservasiViewState extends State<ReservasiView> {
   static const int _eventMinGuests = 30;
   static const int _eventMaxGuests = 100;
   static const int _eventPortionStep = 5;
-  static const int _eventMinLeadDays = 3; // asumsi: DP 24 jam + pelunasan H-1
+  static const int _eventMinLeadDays = 3;
 
   final List<String> _eventTypes = [
     'Ulang Tahun',
@@ -145,19 +565,9 @@ class _ReservasiViewState extends State<ReservasiView> {
     'Lainnya',
   ];
 
-  // TODO: placeholder, ganti dengan data ruangan asli per cabang.
-  final List<EventRoom> _eventRooms = const [
-    EventRoom('Ruang Meeting', 30, 40),
-    EventRoom('Ruang VIP', 30, 50),
-    EventRoom('Ruang Pendopo', 50, 100),
-  ];
-
-  // TODO: placeholder, ganti dengan paket & harga asli.
-  final List<EventPackage> _eventPackages = const [
-    EventPackage('Paket Silver', 85000),
-    EventPackage('Paket Gold', 110000),
-    EventPackage('Paket Platinum', 150000),
-  ];
+  List<EventRoom> _eventRooms = List.of(_ReservationDataService.fallbackRooms);
+  List<EventPackage> _eventPackages =
+  List.of(_ReservationDataService.fallbackPackages);
 
   String? _eventLocation;
   DateTime? _eventDate;
@@ -166,12 +576,48 @@ class _ReservasiViewState extends State<ReservasiView> {
   EventRoom? _eventRoom;
   EventPackage? _eventPackage;
   int _eventPortions = _eventMinGuests;
+  String _selectedEventPaymentMethod = 'QRIS';
   final TextEditingController _eventNoteController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInitialMasterData();
+  }
 
   @override
   void dispose() {
     _eventNoteController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadInitialMasterData() async {
+    final branches = await _dbService.loadBranches();
+    await _dbService.syncRegularTablesAndSlots();
+    if (!mounted) return;
+    setState(() {
+      _branchOptions = branches;
+    });
+    final defaultBranchId = branches.first.id;
+    await _refreshEventMasterForBranch(defaultBranchId);
+  }
+
+  Future<void> _refreshEventMasterForBranch(int branchId) async {
+    final rooms = await _dbService.loadRooms(branchId);
+    final packages = await _dbService.loadPackages(branchId);
+    if (!mounted) return;
+    setState(() {
+      _eventRooms = rooms;
+      _eventPackages = packages;
+      if (_eventRoom != null &&
+          !rooms.any((r) => r.name == _eventRoom!.name)) {
+        _eventRoom = null;
+      }
+      if (_eventPackage != null &&
+          !packages.any((p) => p.name == _eventPackage!.name)) {
+        _eventPackage = null;
+      }
+    });
   }
 
   int get _eventPortionMin => _eventRoom?.minCap ?? _eventMinGuests;
@@ -233,11 +679,12 @@ class _ReservasiViewState extends State<ReservasiView> {
       _eventRoom = null;
       _eventPackage = null;
       _eventPortions = _eventMinGuests;
+      _selectedEventPaymentMethod = 'QRIS';
       _eventNoteController.clear();
     });
   }
 
-  void _confirmEvent() {
+  Future<void> _confirmEvent() async {
     FocusScope.of(context).unfocus();
 
     final missing = <String>[];
@@ -257,9 +704,51 @@ class _ReservasiViewState extends State<ReservasiView> {
       return;
     }
 
-    final code =
-        'EVT-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final code = await _dbService.nextReservationCode(prefix: 'RSV-');
+    if (!mounted) return;
+
     final note = _eventNoteController.text.trim();
+    final totalEstimate = _eventTotal;
+    final dpAmount = _eventDp;
+    final location = _eventLocation!;
+    final branchId = _branchIdForName(location);
+    final rawDate = _eventDate!;
+    final rawTime = _eventTime!;
+    final dateText = _formatDate(rawDate);
+    final timeText = _formatTime(rawTime);
+    final eventType = _eventType!;
+    final roomObj = _eventRoom!;
+    final roomName = roomObj.name;
+    final packageObj = _eventPackage!;
+    final packageName = packageObj.name;
+    final portions = _eventPortions;
+    final paymentMethod = _selectedEventPaymentMethod;
+
+    final reservationId = await _dbService.insertEventReservation(
+      code: code,
+      branchId: branchId,
+      date: rawDate,
+      time: rawTime,
+      eventType: eventType,
+      room: roomObj,
+      pkg: packageObj,
+      portions: portions,
+      notes: note,
+      totalEstimate: totalEstimate,
+    );
+
+    int? paymentId;
+    if (reservationId != null) {
+      paymentId = await _dbService.insertDpPayment(
+        reservationId: reservationId,
+        paymentMethod: paymentMethod,
+        dpAmount: dpAmount,
+      );
+    }
+
+    if (!mounted) return;
+
+    bool isDpPaid = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -269,85 +758,149 @@ class _ReservasiViewState extends State<ReservasiView> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (sheetContext) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Center(
-                child: Icon(Icons.hourglass_top_rounded,
-                    size: 44, color: primaryColor),
-              ),
-              const SizedBox(height: 10),
-              const Center(
-                child: Text(
-                  'Pengajuan Reservasi Event',
-                  style: TextStyle(
-                    fontFamily: 'Times New Roman',
-                    fontSize: 22,
-                    color: textColor,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Center(
-                child: Text(
-                  'Kode: $code',
-                  style: const TextStyle(fontSize: 12, color: mutedColor),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Divider(color: borderColor),
-              _ticketRow('Status', 'Menunggu persetujuan restoran'),
-              _ticketRow('Lokasi', _eventLocation!),
-              _ticketRow('Tanggal', _formatDate(_eventDate!)),
-              _ticketRow('Waktu', _formatTime(_eventTime!)),
-              _ticketRow('Jenis acara', _eventType!),
-              _ticketRow('Ruangan', _eventRoom!.name),
-              _ticketRow('Paket', _eventPackage!.name),
-              _ticketRow('Jumlah porsi', '$_eventPortions porsi'),
-              if (note.isNotEmpty) _ticketRow('Catatan', note),
-              const Divider(color: borderColor),
-              _ticketRow('Total estimasi', rupiah(_eventTotal)),
-              _ticketRow('DP 50%', rupiah(_eventDp)),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE7ECE8),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Text(
-                  'Restoran akan memeriksa permintaan Anda. Jika disetujui, '
-                      'DP 50% dibayar maksimal 24 jam setelah konfirmasi. '
-                      'Pelunasan paling lambat H-1 acara. Pengingat dikirim '
-                      'pada H-2 dan H-1.',
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.45,
-                    color: textColor,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(11),
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final statusText =
+            isDpPaid ? 'DP Terbayar' : 'Menunggu pembayaran';
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Icon(
+                      isDpPaid
+                          ? Icons.check_circle_rounded
+                          : Icons.hourglass_top_rounded,
+                      size: 44,
+                      color: primaryColor,
                     ),
                   ),
-                  child: const Text('Selesai'),
-                ),
+                  const SizedBox(height: 10),
+                  const Center(
+                    child: Text(
+                      'Detail Reservasi Event',
+                      style: TextStyle(
+                        fontFamily: 'Times New Roman',
+                        fontSize: 22,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Center(
+                    child: Text(
+                      'Kode: $code',
+                      style: const TextStyle(fontSize: 12, color: mutedColor),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE7ECE8),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        statusText,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: primaryColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Divider(color: borderColor),
+                  _ticketRow('Status', statusText),
+                  _ticketRow('Metode pembayaran', paymentMethod),
+                  _ticketRow('Lokasi', location),
+                  _ticketRow('Tanggal', dateText),
+                  _ticketRow('Waktu', timeText),
+                  _ticketRow('Jenis acara', eventType),
+                  _ticketRow('Ruangan', roomName),
+                  _ticketRow('Paket', packageName),
+                  _ticketRow('Jumlah porsi', '$portions porsi'),
+                  if (note.isNotEmpty) _ticketRow('Catatan', note),
+                  const Divider(color: borderColor),
+                  _ticketRow('Total estimasi', rupiah(totalEstimate)),
+                  _ticketRow('DP 50%', rupiah(dpAmount)),
+                  if (isDpPaid) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE7ECE8),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'Payment pelunasan dilakukan maksimal H-1 acara.',
+                        style: TextStyle(
+                          fontSize: 10,
+                          height: 1.45,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        if (!isDpPaid) {
+                          final paid = await Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => _EventDpPaymentPage(
+                                code: code,
+                                paymentMethod: paymentMethod,
+                                location: location,
+                                eventType: eventType,
+                                roomName: roomName,
+                                packageName: packageName,
+                                portions: portions,
+                                totalEstimate: totalEstimate,
+                                dpAmount: dpAmount,
+                              ),
+                            ),
+                          );
+                          if (paid == true) {
+                            if (reservationId != null) {
+                              await _dbService.markDpPaid(
+                                reservationId: reservationId,
+                                paymentId: paymentId,
+                              );
+                            }
+                            setSheetState(() => isDpPaid = true);
+                          }
+                        } else {
+                          Navigator.pop(sheetContext);
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                      child: Text(isDpPaid ? 'Selesai' : 'Bayar DP'),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     ).then((_) {
@@ -383,7 +936,6 @@ class _ReservasiViewState extends State<ReservasiView> {
     );
     if (picked == null) return;
 
-    // Restoran tutup jam 22.00, jadi jam itu ke atas tidak bisa dipesan.
     if (picked.hour >= RegularSlotStore.closeHour) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -399,7 +951,7 @@ class _ReservasiViewState extends State<ReservasiView> {
     setState(() => _selectedTime = picked);
   }
 
-  void _confirmRegular() {
+  Future<void> _confirmRegular() async {
     final missing = <String>[];
     if (_selectedLocation == null) missing.add('lokasi');
     if (_selectedDate == null) missing.add('tanggal');
@@ -415,9 +967,15 @@ class _ReservasiViewState extends State<ReservasiView> {
       return;
     }
 
-    // Cek sisa kapasitas slot, lalu kurangi sesuai jumlah tamu.
+    final loc = _selectedLocation!;
+    final branchId = _branchIdForName(loc);
+    final date = _selectedDate!;
+    final time = _selectedTime!;
+    final area = _selectedArea!;
+    final guests = _guestCount;
+
     final left = _slotRemaining ?? 0;
-    if (_guestCount > left) {
+    if (guests > left) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -429,14 +987,23 @@ class _ReservasiViewState extends State<ReservasiView> {
         );
       return;
     }
-    regularSlotStore.book(_selectedLocation!, _selectedDate!, _selectedTime!,
-        _selectedArea!, _guestCount);
-    final leftAfter = regularSlotStore.remaining(
-        _selectedLocation!, _selectedDate!, _selectedTime!, _selectedArea!);
+
+    regularSlotStore.book(branchId, date, time, area, guests);
     setState(() {});
 
-    final code =
-        'IBC-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final code = await _dbService.nextReservationCode(prefix: 'RSV-');
+    if (!mounted) return;
+
+    await _dbService.insertRegularReservation(
+      code: code,
+      branchId: branchId,
+      date: date,
+      time: time,
+      guests: guests,
+      area: area,
+    );
+
+    if (!mounted) return;
 
     showModalBottomSheet<void>(
       context: context,
@@ -475,12 +1042,11 @@ class _ReservasiViewState extends State<ReservasiView> {
               ),
               const SizedBox(height: 18),
               const Divider(color: borderColor),
-              _ticketRow('Lokasi', _selectedLocation!),
-              _ticketRow('Tanggal', _formatDate(_selectedDate!)),
-              _ticketRow('Waktu', _formatTime(_selectedTime!)),
-              _ticketRow('Jumlah tamu', '$_guestCount Orang'),
-              _ticketRow('Area meja', _selectedArea!),
-              _ticketRow('Sisa slot area ini', '$leftAfter orang'),
+              _ticketRow('Lokasi', loc),
+              _ticketRow('Tanggal', _formatDate(date)),
+              _ticketRow('Waktu', _formatTime(time)),
+              _ticketRow('Jumlah tamu', '$guests Orang'),
+              _ticketRow('Area meja', area),
               const Divider(color: borderColor),
               const SizedBox(height: 14),
               SizedBox(
@@ -576,6 +1142,64 @@ class _ReservasiViewState extends State<ReservasiView> {
     );
   }
 
+  Widget _buildPaymentOptionTile({
+    required String title,
+    required String subtitle,
+  }) {
+    final bool isSelected = _selectedEventPaymentMethod == title;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedEventPaymentMethod = title),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFFE7ECE8) : Colors.white,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: isSelected ? primaryColor : borderColor,
+              width: isSelected ? 1.2 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: mutedColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                isSelected
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? primaryColor : mutedColor,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -625,6 +1249,41 @@ class _ReservasiViewState extends State<ReservasiView> {
           const SizedBox(height: 14),
           if (isBookingEvent) ...[
             Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Tipe Pembayaran DP',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _buildPaymentOptionTile(
+                    title: 'QRIS',
+                    subtitle: 'Scan kode QR dari e-wallet atau m-banking',
+                  ),
+                  _buildPaymentOptionTile(
+                    title: 'Transfer Bank',
+                    subtitle: 'Transfer ke virtual account bank pilihan',
+                  ),
+                  _buildPaymentOptionTile(
+                    title: 'Kartu Kredit',
+                    subtitle: 'Visa atau Mastercard',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 14,
                 vertical: 16,
@@ -657,7 +1316,7 @@ class _ReservasiViewState extends State<ReservasiView> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text(
-                        'DP 50% (setelah disetujui):',
+                        'DP 50%:',
                         style: TextStyle(fontSize: 10, color: textColor),
                       ),
                       Text(
@@ -891,7 +1550,12 @@ class _ReservasiViewState extends State<ReservasiView> {
           hint: 'Pilih Lokasi',
           value: _eventLocation,
           items: _locations,
-          onChanged: (v) => setState(() => _eventLocation = v),
+          onChanged: (v) {
+            setState(() => _eventLocation = v);
+            if (v != null) {
+              _refreshEventMasterForBranch(_branchIdForName(v));
+            }
+          },
         ),
         const SizedBox(height: 10),
         Row(
@@ -1096,7 +1760,6 @@ class _ReservasiViewState extends State<ReservasiView> {
     );
   }
 
-  // Info sisa slot di bawah counter jumlah tamu (Regular).
   Widget _buildSlotInfo() {
     final left = _slotRemaining;
     final area = _selectedArea;
@@ -1108,7 +1771,10 @@ class _ReservasiViewState extends State<ReservasiView> {
       );
     }
 
-    final total = regularSlotStore.capacityOf(area);
+    final total = regularSlotStore.capacityOf(
+      area,
+      branchId: _branchIdForName(_selectedLocation),
+    );
     final tooMany = _guestCount > left;
     final full = left == 0;
     final color = (full || tooMany) ? Colors.red.shade700 : primaryColor;
@@ -1159,4 +1825,559 @@ class _ReservasiViewState extends State<ReservasiView> {
       child: child,
     );
   }
+}
+
+// ==========================================
+// HALAMAN SIMULASI PEMBAYARAN DP EVENT
+// ==========================================
+
+class _EventDpPaymentPage extends StatefulWidget {
+  final String code;
+  final String paymentMethod;
+  final String location;
+  final String eventType;
+  final String roomName;
+  final String packageName;
+  final int portions;
+  final int totalEstimate;
+  final int dpAmount;
+
+  const _EventDpPaymentPage({
+    required this.code,
+    required this.paymentMethod,
+    required this.location,
+    required this.eventType,
+    required this.roomName,
+    required this.packageName,
+    required this.portions,
+    required this.totalEstimate,
+    required this.dpAmount,
+  });
+
+  @override
+  State<_EventDpPaymentPage> createState() => _EventDpPaymentPageState();
+}
+
+class _EventDpPaymentPageState extends State<_EventDpPaymentPage> {
+  static const Color primaryColor = Color(0xFF19352B);
+  static const Color textColor = Color(0xFF26352C);
+  static const Color mutedColor = Color(0xFF78847B);
+  static const Color borderColor = Color(0xFFD8E0DA);
+  static const Color activeTileBg = Color(0xFFE7ECE8);
+
+  String _selectedBank = 'BCA Virtual Account';
+  bool _isProcessing = false;
+
+  final Map<String, String> _bankVaMap = const {
+    'BCA Virtual Account': '88081 0812 3456 7890',
+    'Mandiri Virtual Account': '88908 0812 3456 7890',
+    'BNI Virtual Account': '88100 0812 3456 7890',
+  };
+
+  Future<void> _handlePay() async {
+    setState(() => _isProcessing = true);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+    setState(() => _isProcessing = false);
+    Navigator.pop(context, true);
+  }
+
+  Widget _buildMethodSimulation() {
+    if (widget.paymentMethod == 'QRIS') {
+      return Container(
+        margin: const EdgeInsets.only(top: 14),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor),
+        ),
+        child: Column(
+          children: [
+            SizedBox(
+              width: 170,
+              height: 170,
+              child: CustomPaint(
+                painter: _QrPatternPainter(
+                  seedData:
+                  '${widget.code}|${widget.paymentMethod}|${widget.dpAmount}',
+                  color: textColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Kode: ${widget.code}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              rupiah(widget.dpAmount),
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: primaryColor,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (widget.paymentMethod == 'Transfer Bank') {
+      final vaNumber = _bankVaMap[_selectedBank] ?? '88081 0812 3456 7890';
+      return Container(
+        margin: const EdgeInsets.only(top: 14),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 8),
+            DropdownButtonHideUnderline(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor),
+                ),
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: _selectedBank,
+                  style: const TextStyle(fontSize: 12, color: textColor),
+                  items: _bankVaMap.keys
+                      .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedBank = v);
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Nomor Virtual Account',
+              style: TextStyle(fontSize: 10, color: mutedColor),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              vaNumber,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: primaryColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Nominal DP 50%: ${rupiah(widget.dpAmount)}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'VISA · MASTERCARD',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: primaryColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F6F4),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '4532 •••• •••• 8821',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'EXP 09/29',
+                      style: TextStyle(fontSize: 10, color: mutedColor),
+                    ),
+                    Text(
+                      'DP: ${rupiah(widget.dpAmount)}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: primaryColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitleText = switch (widget.paymentMethod) {
+      'Transfer Bank' => 'Transfer ke virtual account bank pilihan',
+      'Kartu Kredit' => 'Visa atau Mastercard',
+      _ => 'Scan kode QR dari e-wallet atau m-banking',
+    };
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F9F8),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        leading: Padding(
+          padding: const EdgeInsets.all(8),
+          child: CircleAvatar(
+            backgroundColor: const Color(0xFFF0F3F1),
+            child: IconButton(
+              icon: const Icon(Icons.arrow_back, color: textColor, size: 18),
+              onPressed: () => Navigator.pop(context, false),
+            ),
+          ),
+        ),
+        titleSpacing: 0,
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Pembayaran',
+              style: TextStyle(
+                fontFamily: 'Times New Roman',
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Tipe Pembayaran Terpilih',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: activeTileBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: primaryColor, width: 1.2),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        widget.paymentMethod,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: textColor,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        subtitleText,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: mutedColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.check_circle,
+                                  color: primaryColor,
+                                  size: 22,
+                                ),
+                              ],
+                            ),
+                            _buildMethodSimulation(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Ringkasan Reservasi Event',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _summaryRow('Lokasi', widget.location),
+                      _summaryRow(
+                        'Acara & Ruangan',
+                        '${widget.eventType} · ${widget.roomName}',
+                      ),
+                      _summaryRow(
+                        'Paket & Porsi',
+                        '${widget.packageName} (${widget.portions} porsi)',
+                      ),
+                      const Divider(color: borderColor),
+                      _summaryRow('Total Estimasi', rupiah(widget.totalEstimate)),
+                      _summaryRow(
+                        'DP 50%',
+                        rupiah(widget.dpAmount),
+                        isBold: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: borderColor)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Total Bayar DP',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: textColor,
+                            ),
+                          ),
+                          Text(
+                            '${widget.paymentMethod} · DP 50%',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: mutedColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        rupiah(widget.dpAmount),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: _isProcessing ? null : _handlePay,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                      child: _isProcessing
+                          ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                          : const Text(
+                        'Bayar',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, String value, {bool isBold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: mutedColor),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isBold ? FontWeight.w700 : FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QrPatternPainter extends CustomPainter {
+  final String seedData;
+  final Color color;
+
+  _QrPatternPainter({required this.seedData, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const int grid = 21;
+    final double cell = size.width / grid;
+    final Paint paint = Paint()..color = color;
+
+    void drawFinder(int gx, int gy) {
+      canvas.drawRect(
+        Rect.fromLTWH(gx * cell, gy * cell, 7 * cell, 7 * cell),
+        paint,
+      );
+      canvas.drawRect(
+        Rect.fromLTWH((gx + 1) * cell, (gy + 1) * cell, 5 * cell, 5 * cell),
+        Paint()..color = Colors.white,
+      );
+      canvas.drawRect(
+        Rect.fromLTWH((gx + 2) * cell, (gy + 2) * cell, 3 * cell, 3 * cell),
+        paint,
+      );
+    }
+
+    drawFinder(0, 0);
+    drawFinder(grid - 7, 0);
+    drawFinder(0, grid - 7);
+
+    int hash =
+    seedData.codeUnits.fold(17, (acc, c) => (acc * 31 + c) & 0x7fffffff);
+    for (int y = 0; y < grid; y++) {
+      for (int x = 0; x < grid; x++) {
+        final bool inTopLeft = x < 8 && y < 8;
+        final bool inTopRight = x >= grid - 8 && y < 8;
+        final bool inBottomLeft = x < 8 && y >= grid - 8;
+        if (inTopLeft || inTopRight || inBottomLeft) continue;
+
+        hash = (hash * 1103515245 + 12345) & 0x7fffffff;
+        if ((hash >> 16) % 2 == 0) {
+          canvas.drawRect(
+            Rect.fromLTWH(x * cell, y * cell, cell, cell),
+            paint,
+          );
+        }
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _QrPatternPainter oldDelegate) =>
+      oldDelegate.seedData != seedData || oldDelegate.color != color;
 }
