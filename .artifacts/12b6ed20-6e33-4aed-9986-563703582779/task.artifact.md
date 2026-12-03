@@ -1,7 +1,6 @@
-# Tugas Integrasi "Status Kapasitas Area & Ruangan" Dashboard Admin ke Supabase
+# Tugas Auto-Seeding Meja & Ruangan untuk Seluruh Cabang di Supabase
 
-- [/] Implementasi Query Kapasitas di `services/supabase_service.dart`
-  - [ ] Tambahkan metode `fetchAreaAndRoomCapacityStatus(int idCabang)` untuk menghitung kapasitas meja (Indoor Non-Smoking, Indoor Smoking, Outdoor) dan ruangan event hari ini.
-- [/] Integrasi Tampilan di `screens/admin_screens.dart` (`AdminDashboardPage`)
-  - [ ] Perbarui `AdminDashboardPage` untuk memuat data kapasitas area & ruangan secara dinamis dari Supabase.
+- [/] Implementasi Auto-Seeding di `resolveBranchId` (`services/supabase_service.dart`)
+  - [ ] Tambahkan pengecekan & insert otomatis data meja (`meja`) dan ruangan (`ruangan`) standar saat cabang diselesaikan/didaftarkan.
+  - [ ] Perbarui `fetchAreaAndRoomCapacityStatus` dengan fallback yang andal.
 - [/] Verifikasi & Pengujian (0 Error)

@@ -95,13 +95,8 @@ class AdminMenuStore extends ChangeNotifier {
   final Set<String> _loadingBranches = {};
   final Map<String, String> _errors = {};
 
-  static const Map<String, int> _branchIds = {
-    'IBC Jemursari-Surabaya': 1,
-    'IBC Indragiri-Surabaya': 2,
-    'IBC Manyar Kartoarjo-Surabaya': 3,
-  };
-
-  int? branchIdOf(String branch) => _branchIds[branch];
+  Future<int> branchIdOf(String branch) async =>
+      await SupabaseService.resolveBranchId(branch);
 
   bool isLoading(String branch) => _loadingBranches.contains(branch);
   String? errorOf(String branch) => _errors[branch];
@@ -114,14 +109,7 @@ class AdminMenuStore extends ChangeNotifier {
     if (_loadingBranches.contains(branch)) return;
     if (_loadedBranches.contains(branch) && !forceRefresh) return;
 
-    final idCabang = branchIdOf(branch);
-    if (idCabang == null) {
-      _items.removeWhere((e) => e.branch == branch);
-      _loadedBranches.add(branch);
-      _errors[branch] = 'Cabang ini belum tersedia di database Supabase.';
-      notifyListeners();
-      return;
-    }
+    final idCabang = await SupabaseService.resolveBranchId(branch);
 
     _loadingBranches.add(branch);
     _errors.remove(branch);
@@ -162,7 +150,7 @@ class AdminMenuStore extends ChangeNotifier {
     required bool available,
     String? photoUrl,
   }) async {
-    final idCabang = branchIdOf(branch);
+    final idCabang = await SupabaseService.resolveBranchId(branch);
     if (idCabang == null) {
       throw Exception('Cabang ini belum terdaftar di database.');
     }
@@ -566,14 +554,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _isLoading = true);
 
     try {
-      final stats = await SupabaseService.fetchAdminDashboardStats(branch: widget.branch);
-      final branchId = adminMenuStore.branchIdOf(widget.branch) ?? 1;
+      final branchId = await adminMenuStore.branchIdOf(widget.branch);
+      final stats = await SupabaseService.fetchAdminDashboardStats(branch: widget.branch, idCabang: branchId);
       final capData = await SupabaseService.fetchAreaAndRoomCapacityStatus(branchId);
 
       if (mounted) {
         setState(() {
-          final dbOmset = stats['omsetHariIni'] as int? ?? 0;
-          if (dbOmset > 0) _omsetHariIni = dbOmset;
+          _omsetHariIni = stats['omsetHariIni'] as int? ?? 0;
           _pesananPickupCount = stats['pesananPickupCount'] as int? ?? _pesananPickupCount;
           _reservasiRegularCount = stats['reservasiRegularCount'] as int? ?? _reservasiRegularCount;
           _reservasiEventCount = stats['reservasiEventCount'] as int? ?? _reservasiEventCount;
@@ -871,21 +858,47 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Widget _buildRecentOrdersCard() {
-    final defaultOrders = [
-      {'id': 'ORD-001', 'nama': 'Budi Santoso', 'jam': '10:30', 'total': 'Rp 51.000', 'status': 'Diproses'},
-      {'id': 'ORD-002', 'nama': 'Siti Aminah', 'jam': '10:45', 'total': 'Rp 22.000', 'status': 'Siap Diambil'},
-      {'id': 'ORD-003', 'nama': 'Andi Wijaya', 'jam': '11:00', 'total': 'Rp 62.000', 'status': 'Diambil'},
-    ];
+    if (_recentOrders.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: const [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Pesanan Pickup Terbaru',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                ),
+                Icon(Icons.shopping_bag_outlined, color: kGreen, size: 20),
+              ],
+            ),
+            Divider(height: 20),
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Belum ada pesanan pickup untuk cabang ini hari ini.',
+                style: TextStyle(fontSize: 12, color: kMuted, fontStyle: FontStyle.italic),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
-    final displayOrders = _recentOrders.isNotEmpty
-        ? _recentOrders.map((r) => {
-              'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
-              'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
-              'jam': r['waktu_pickup']?.toString() ?? '10:00',
-              'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
-              'status': r['status']?.toString() ?? 'Diproses',
-            }).toList()
-        : defaultOrders;
+    final displayOrders = _recentOrders.map((r) => {
+          'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
+          'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
+          'jam': r['waktu_pickup']?.toString() ?? '10:00',
+          'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
+          'status': r['status']?.toString() ?? 'Diproses',
+        }).toList();
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -940,30 +953,56 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Widget _buildRecentReservationsCard() {
-    final defaultReservations = [
-      {'id': 'RSV-REG-001', 'nama': 'Budi Santoso', 'detail': 'Meja A-04 (4 Tamu)', 'jam': '18:30', 'type': 'Regular'},
-      {'id': 'RSV-EVT-001', 'nama': 'PT Jaya Abadi', 'detail': 'VIP Hall (50 Porsi)', 'jam': '18:00', 'type': 'Event'},
-      {'id': 'RSV-REG-003', 'nama': 'Andi Wijaya', 'detail': 'Meja SMK-01 (6 Tamu)', 'jam': '19:15', 'type': 'Regular'},
-    ];
+    if (_recentReservations.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: const [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Reservasi Hari Ini',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                ),
+                Icon(Icons.event_note_outlined, color: kGreen, size: 20),
+              ],
+            ),
+            Divider(height: 20),
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Belum ada reservasi untuk cabang ini hari ini.',
+                style: TextStyle(fontSize: 12, color: kMuted, fontStyle: FontStyle.italic),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
-    final displayReservations = _recentReservations.isNotEmpty
-        ? _recentReservations.map((r) {
-            final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
-            final userObj = r['users'] as Map<String, dynamic>?;
-            final nama = userObj?['nama']?.toString() ?? 'Pelanggan';
-            final roomObj = r['ruangan'] as Map<String, dynamic>?;
-            final roomName = roomObj?['nama_ruangan']?.toString() ?? 'VIP Room';
-            final guests = (r['jumlah_tamu'] as num?)?.toInt() ?? 1;
+    final displayReservations = _recentReservations.map((r) {
+      final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
+      final userObj = r['users'] as Map<String, dynamic>?;
+      final nama = userObj?['nama']?.toString() ?? 'Pelanggan';
+      final roomObj = r['ruangan'] as Map<String, dynamic>?;
+      final roomName = roomObj?['nama_ruangan']?.toString() ?? 'VIP Room';
+      final guests = (r['jumlah_tamu'] as num?)?.toInt() ?? 1;
 
-            return {
-              'id': r['kode_reservasi']?.toString() ?? 'RSV-${r['id_reservasi']}',
-              'nama': nama,
-              'detail': jenis.toLowerCase() == 'regular' ? 'Meja Regular ($guests Tamu)' : '$roomName ($guests Porsi)',
-              'jam': r['waktu']?.toString() ?? '18:00',
-              'type': jenis.toLowerCase() == 'regular' ? 'Regular' : 'Event',
-            };
-          }).toList()
-        : defaultReservations;
+      return {
+        'id': r['kode_reservasi']?.toString() ?? 'RSV-${r['id_reservasi']}',
+        'nama': nama,
+        'detail': jenis.toLowerCase() == 'regular' ? 'Meja Regular ($guests Tamu)' : '$roomName ($guests Porsi)',
+        'jam': r['waktu']?.toString() ?? '18:00',
+        'type': jenis.toLowerCase() == 'regular' ? 'Regular' : 'Event',
+      };
+    }).toList();
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -1133,10 +1172,12 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
   int _getRevenue(String branch, DateTime day) {
     final tglKey = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
     final branchMap = _reportData[branch];
+    int dbRev = 0;
     if (branchMap != null && branchMap.containsKey(tglKey)) {
-      return branchMap[tglKey]!;
+      dbRev = branchMap[tglKey]!;
     }
-    return cashflowStore.revenueOf(branch, day);
+    final baseRev = cashflowStore.revenueOf(branch, day);
+    return dbRev > 0 ? dbRev + baseRev : baseRev;
   }
 
   Widget _stat(String label, String value, IconData icon) {

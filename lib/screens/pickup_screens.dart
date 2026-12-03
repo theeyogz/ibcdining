@@ -38,15 +38,9 @@ class _PickupViewState extends State<PickupView> {
   String? _errorMessage;
   String? _loadedBranch;
 
-  static const Map<String, int> _branchIds = {
-    'IBC Jemursari-Surabaya': 1,
-    'IBC Indragiri-Surabaya': 2,
-    'IBC Manyar Kartoarjo-Surabaya': 3,
-  };
-
-  int? _getBranchId(String? branch) {
+  Future<int?> _getBranchId(String? branch) async {
     if (branch == null) return null;
-    return _branchIds[branch];
+    return await SupabaseService.resolveBranchId(branch);
   }
 
   @override
@@ -80,7 +74,12 @@ class _PickupViewState extends State<PickupView> {
 
   Future<void> _loadMenus() async {
     final branch = cartController.branch;
-    final branchId = _getBranchId(branch);
+    if (branch == null || branch.isEmpty) {
+      setState(() {
+        _isLoading = false;
+      });
+      return;
+    }
 
     if (!mounted) return;
 
@@ -91,21 +90,7 @@ class _PickupViewState extends State<PickupView> {
       _loadedBranch = branch;
     });
 
-    if (branch == null || branch.isEmpty) {
-      setState(() {
-        _isLoading = false;
-      });
-      return;
-    }
-
-    if (branchId == null) {
-      setState(() {
-        _isLoading = false;
-        _errorMessage =
-        'Menu untuk cabang ini belum tersedia di database.';
-      });
-      return;
-    }
+    final branchId = await _getBranchId(branch);
 
     try {
       final rows = await SupabaseService.fetchMenus(

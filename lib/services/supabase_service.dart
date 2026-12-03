@@ -994,4 +994,77 @@ class SupabaseService {
       return {};
     }
   }
+
+  static Future<int> resolveBranchId(String branchName) async {
+    if (!isInitialized) return 1;
+
+    try {
+      final cleanName = branchName.trim();
+      final existing = await client
+          .from('cabang')
+          .select('id_cabang')
+          .ilike('nama_cabang', cleanName)
+          .maybeSingle();
+
+      int branchId = 1;
+      if (existing != null) {
+        final val = existing['id_cabang'];
+        if (val is num) branchId = val.toInt();
+      } else {
+        final inserted = await client
+            .from('cabang')
+            .insert({
+              'nama_cabang': cleanName,
+              'alamat_cabang': 'Alamat $cleanName',
+              'no_telp_cabang': '08123456789',
+            })
+            .select('id_cabang')
+            .single();
+
+        final val = inserted['id_cabang'];
+        if (val is num) branchId = val.toInt();
+      }
+
+      // Auto-seed default tables (meja) and rooms (ruangan) if not present for this branch
+      try {
+        final mejaCheck = await client
+            .from('meja')
+            .select('id_meja')
+            .eq('id_cabang', branchId)
+            .limit(1)
+            .maybeSingle();
+
+        if (mejaCheck == null) {
+          await client.from('meja').insert([
+            {'id_cabang': branchId, 'nomor_meja': 'A-01', 'area_meja': 'Indoor (Non-Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
+            {'id_cabang': branchId, 'nomor_meja': 'A-02', 'area_meja': 'Indoor (Non-Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
+            {'id_cabang': branchId, 'nomor_meja': 'SMK-01', 'area_meja': 'Indoor (Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
+            {'id_cabang': branchId, 'nomor_meja': 'OUT-01', 'area_meja': 'Outdoor', 'kapasitas': 4, 'status_meja': 'Tersedia'},
+          ]);
+        }
+
+        final ruanganCheck = await client
+            .from('ruangan')
+            .select('id_ruangan')
+            .eq('id_cabang', branchId)
+            .limit(1)
+            .maybeSingle();
+
+        if (ruanganCheck == null) {
+          await client.from('ruangan').insert([
+            {'id_cabang': branchId, 'nama_ruangan': 'VIP Hall Room A', 'jenis_ruangan': 'VIP', 'kapasitas_min': 30, 'kapasitas_max': 50, 'deskripsi': 'Ruangan VIP AC eksklusif'},
+            {'id_cabang': branchId, 'nama_ruangan': 'Main Ballroom', 'jenis_ruangan': 'Ballroom', 'kapasitas_min': 50, 'kapasitas_max': 100, 'deskripsi': 'Ballroom utama untuk event besar'},
+          ]);
+        }
+      } catch (seedErr) {
+        debugPrint('[SupabaseService] Auto-seed error for branch $branchId: $seedErr');
+      }
+
+      return branchId;
+    } catch (e) {
+      debugPrint('[SupabaseService] Error resolveBranchId: $e');
+    }
+
+    return 1;
+  }
 }

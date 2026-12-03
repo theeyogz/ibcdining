@@ -1,20 +1,17 @@
-# Walkthrough - Integrasi "Status Kapasitas Area & Ruangan" Dashboard Admin ke Supabase
+# Walkthrough - Auto-Seeding Meja & Ruangan untuk Seluruh Cabang di Supabase
 
-Bagian **Status Kapasitas Area & Ruangan** pada Dashboard Admin kini telah berhasil dihubungkan ke database Supabase secara riil.
+Fitur **Auto-Seeding** untuk meja (`meja`) dan ruangan event (`ruangan`) telah berhasil diimplementasikan pada fungsi `resolveBranchId`.
 
 ---
 
 ## Ringkasan Perubahan
 
-### 1. Database Service Layer (`lib/services/supabase_service.dart`)
-- **`fetchAreaAndRoomCapacityStatus`**:
-  - Mengambil data total kapasitas meja (`meja`) per area (`Indoor (Non-Smoking)`, `Indoor (Smoking)`, `Outdoor`) untuk cabang aktif.
-  - Menghitung jumlah tamu dari reservasi regular aktif hari ini untuk menentukan kursi yang **Terisi** vs **Tersedia**.
-  - Mengambil daftar ruangan event (`ruangan`) serta jadwal reservasi event aktif hari ini.
-
-### 2. Admin Dashboard View (`lib/screens/admin_screens.dart`)
-- `AdminDashboardPage` memuat data kapasitas area meja dan ruangan event secara dinamis saat inisialisasi maupun saat berganti cabang.
-- Menampilkan status ketersediaan kursi riil per area dan status pemesanan ruangan event (`Dipesan (Event)` beserta jamnya).
+### 1. Auto-Seeding Dinamis Cabang (`SupabaseService.resolveBranchId`)
+- Saat admin atau pelanggan memilih cabang apa pun (termasuk cabang di luar 3 cabang pertama seperti *Cipete-Jakarta*, *Renon-Denpasar*, dll.):
+  - Sistem mendaftarkan nama cabang ke tabel `cabang` jika belum ada.
+  - Sistem secara otomatis mengecek apakah tabel `meja` dan `ruangan` sudah memiliki data untuk cabang tersebut.
+  - Jika belum ada, sistem langsung memasukkan data *default* meja standar (*Indoor Non-Smoking, Indoor Smoking, Outdoor*) serta ruangan event (*VIP Hall Room A, Main Ballroom*) ke Supabase.
+- Hasilnya, bagian **Status Kapasitas Area & Ruangan** di Dashboard Admin kini akan selalu terisi dan berfungsi normal untuk **semua 20 cabang tanpa terkecuali**.
 
 ---
 

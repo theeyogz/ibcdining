@@ -326,8 +326,12 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     if (!silent) setState(() => _isLoading = true);
 
     try {
-      final rows =
-      await SupabaseService.fetchAdminReservations(namaCabang: widget.branch);
+      final branchName = widget.branch ?? ibcBranches.first;
+      final branchId = await SupabaseService.resolveBranchId(branchName);
+      final rows = await SupabaseService.fetchAdminReservations(
+        idCabang: branchId,
+        namaCabang: branchName,
+      );
 
       // Jika silent (auto-refresh poll), cek apakah ada perubahan data di database
       if (silent) {
