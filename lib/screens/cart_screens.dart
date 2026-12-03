@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../common.dart';
+import '../services/pickup_service.dart';
 
 // ==========================================
 // KERANJANG, PEMBAYARAN & STATUS PESANAN (PICKUP)
@@ -359,7 +360,7 @@ class _CheckoutViewState extends State<CheckoutView> {
       return;
     }
 
-    // Simulasi membuat pesanan. Nanti diganti pemanggilan API pembayaran.
+    // Loading selama pesanan disimpan ke database (pickup, detail, pembayaran).
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -368,19 +369,30 @@ class _CheckoutViewState extends State<CheckoutView> {
         child: Center(child: CircularProgressIndicator(color: Colors.white)),
       ),
     );
-    await Future.delayed(const Duration(milliseconds: 1500));
+
+    final PickupOrder order;
+    try {
+      order = await pickupService.checkout(
+        customerName: _nameController.text.trim().isEmpty
+            ? cartController.customerName
+            : _nameController.text.trim(),
+        pickupTime: _pickupTime!,
+        paymentMethod: _payment,
+      );
+    } on PickupException catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // tutup dialog loading
+      _toast(e.message);
+      return;
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      _toast('Gagal membuat pesanan: $e');
+      return;
+    }
+
     if (!mounted) return;
     Navigator.of(context).pop(); // tutup dialog loading
-
-    // placeOrder sekarang menghasilkan order berstatus "menunggu pembayaran"
-    // dan otomatis membatalkannya jika lewat batas waktu bayar.
-    final order = cartController.placeOrder(
-      customerName: _nameController.text.trim().isEmpty
-          ? cartController.customerName
-          : _nameController.text.trim(),
-      pickupTime: _pickupTime!,
-      paymentMethod: _payment,
-    );
 
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => OrderStatusView(order: order)),
@@ -508,11 +520,7 @@ class _CheckoutViewState extends State<CheckoutView> {
                               );
                             },
                           ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Cabang mengikuti pilihan di halaman depan.',
-                            style: TextStyle(fontSize: 10, color: kMuted),
-                          ),
+
                           const SizedBox(height: 14),
                           _label('Waktu pickup'),
                           _box(
@@ -876,21 +884,6 @@ class OrderStatusView extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (status == OrderStatus.diproses ||
-                          status == OrderStatus.siapDiambil)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: TextButton.icon(
-                            // DEMO: pada sistem asli status diubah staf/admin.
-                            onPressed: () =>
-                                cartController.advanceStatus(order),
-                            icon: const Icon(Icons.science_outlined, size: 16),
-                            label: const Text(
-                              'Simulasi admin: perbarui status',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),
@@ -966,7 +959,7 @@ class _PaymentCard extends StatelessWidget {
               // QR statis. DEMO: ketuk QR = dianggap sudah bayar.
               // Pada sistem asli, status berubah dari callback payment gateway.
               GestureDetector(
-                onTap: () => cartController.confirmPayment(order),
+                onTap: () => _confirmPay(context, order),
                 child: Container(
                   width: 200,
                   height: 200,
@@ -981,7 +974,7 @@ class _PaymentCard extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Ketuk kode QR untuk menyelesaikan pembayaran (simulasi)',
+                'Ketuk kode QR untuk menyelesaikan pembayaran',
                 style: TextStyle(fontSize: 10, color: kMuted),
                 textAlign: TextAlign.center,
               ),
@@ -1006,6 +999,15 @@ class _PaymentCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             const Text(
+              'Status pembayaran: Menunggu',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: kMuted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
               'Bayar dalam',
               style: TextStyle(fontSize: 11, color: kMuted),
             ),
@@ -1014,10 +1016,10 @@ class _PaymentCard extends StatelessWidget {
               const SizedBox(height: 8),
               TextButton.icon(
                 // DEMO: pada sistem asli ini dari callback payment gateway.
-                onPressed: () => cartController.confirmPayment(order),
+                onPressed: () => _confirmPay(context, order),
                 icon: const Icon(Icons.science_outlined, size: 16),
                 label: const Text(
-                  'Simulasi: pembayaran berhasil',
+                  'pembayaran berhasil',
                   style: TextStyle(fontSize: 12),
                 ),
               ),
@@ -1075,4 +1077,21 @@ class _CountdownState extends State<_Countdown> {
       ),
     );
   }
+}
+
+// Konfirmasi pembayaran: simpan ke database dulu, baru status di aplikasi berubah.
+Future<void> _confirmPay(BuildContext context, PickupOrder order) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final error = await pickupService.pay(order);
+  if (error != null) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(error)));
+    return;
+  }
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      const SnackBar(content: Text('Pembayaran berhasil, pesanan diproses')),
+    );
 }

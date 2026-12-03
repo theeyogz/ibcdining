@@ -103,12 +103,16 @@ class MenuItemModel {
   final String category;
   final String description;
 
+  /// id_menu di database (null untuk menu contoh/dummy).
+  final int? idMenu;
+
   MenuItemModel({
     required this.name,
     required this.price,
     required this.rawPrice,
     required this.category,
     required this.description,
+    this.idMenu,
   });
 }
 
@@ -237,6 +241,10 @@ class PickupOrder {
   final DateTime payDeadline;
   OrderStatus status;
 
+  /// id baris di tabel pickup dan pembayaran (diisi setelah tersimpan di database).
+  int? idPickup;
+  int? idPembayaran;
+
   PickupOrder({
     required this.reference,
     required this.customerName,
@@ -248,6 +256,8 @@ class PickupOrder {
     required this.createdAt,
     required this.payDeadline,
     this.status = OrderStatus.menungguPembayaran,
+    this.idPickup,
+    this.idPembayaran,
   });
 
   int get totalItems => items.fold(0, (s, i) => s + i.quantity);
@@ -263,6 +273,51 @@ class CartController extends ChangeNotifier {
 
   /// Diisi dari Register/Login supaya nama otomatis terisi.
   String customerName = '';
+
+  /// Dipasang PickupService supaya pembatalan otomatis ikut tersimpan ke database.
+  void Function(PickupOrder order)? onOrderCancelled;
+
+  /// Memberi tahu layar yang mendengarkan bahwa data berubah.
+  void refresh() => notifyListeners();
+
+  /// Mengganti isi keranjang (dipakai saat keranjang dipulihkan dari database).
+  void replaceCart(List<CartItem> items, {String? branch}) {
+    _items
+      ..clear()
+      ..addAll(items);
+    if (branch != null) _branch = branch;
+    notifyListeners();
+  }
+
+  /// Menyelaraskan riwayat pesanan dengan database. Objek pesanan yang sudah
+  /// ada dipertahankan supaya layar status yang sedang terbuka tetap terhubung.
+  void syncOrders(List<PickupOrder> incoming) {
+    final merged = <PickupOrder>[];
+    for (final o in incoming) {
+      final i = o.idPickup == null
+          ? -1
+          : _orders.indexWhere((e) => e.idPickup == o.idPickup);
+      if (i >= 0) {
+        _orders[i].status = o.status;
+        merged.add(_orders[i]);
+      } else {
+        merged.add(o);
+      }
+    }
+    _orders
+      ..clear()
+      ..addAll(merged);
+    notifyListeners();
+  }
+
+  /// Dipanggil saat logout supaya data akun sebelumnya tidak terbawa.
+  void clearSession() {
+    _items.clear();
+    _orders.clear();
+    _branch = null;
+    customerName = '';
+    notifyListeners();
+  }
 
   List<CartItem> get items => List.unmodifiable(_items);
 
@@ -302,10 +357,14 @@ class CartController extends ChangeNotifier {
     required String customerName,
     required TimeOfDay pickupTime,
     required String paymentMethod,
+    String? reference,
+    DateTime? createdAt,
+    DateTime? payDeadline,
   }) {
-    final now = DateTime.now();
+    final now = createdAt ?? DateTime.now();
     final order = PickupOrder(
-      reference: 'PU-${now.millisecondsSinceEpoch.toString().substring(7)}',
+      reference:
+          reference ?? 'PU-${now.millisecondsSinceEpoch.toString().substring(7)}',
       customerName: customerName,
       branch: _branch ?? '-',
       pickupTime: pickupTime,
@@ -316,14 +375,15 @@ class CartController extends ChangeNotifier {
           .toList(),
       total: totalPrice,
       createdAt: now,
-      payDeadline: now.add(paymentTimeout),
+      payDeadline: payDeadline ?? now.add(paymentTimeout),
     );
     _orders.insert(0, order);
     _items.clear();
     notifyListeners();
 
     // Auto-batal jika sampai batas waktu belum dibayar.
-    Timer(paymentTimeout, () => cancelIfUnpaid(order));
+    Timer(order.payDeadline.difference(DateTime.now()),
+        () => cancelIfUnpaid(order));
     return order;
   }
 
@@ -345,6 +405,7 @@ class CartController extends ChangeNotifier {
     if (order.status != OrderStatus.menungguPembayaran) return;
     order.status = OrderStatus.dibatalkan;
     notifyListeners();
+    onOrderCancelled?.call(order);
   }
 
   /// DEMO: pada sistem asli status diubah staf/admin.

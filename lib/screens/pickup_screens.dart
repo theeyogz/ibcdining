@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../common.dart';
@@ -125,6 +124,7 @@ class _PickupViewState extends State<PickupView> {
           rawPrice: harga,
           category: row['kategori_menu']?.toString() ?? 'Makanan',
           description: row['deskripsi']?.toString() ?? '',
+          idMenu: (row['id_menu'] as num?)?.toInt(),
         );
 
         final photo = row['foto']?.toString();
@@ -694,7 +694,9 @@ class _MenuDetailSheetState extends State<MenuDetailSheet> {
                       Container(
                         height: 250,
                         width: double.infinity,
-                        color: const Color(0xFFEFEFEF),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFEFEFEF),
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: _buildMenuImage(
                           widget.photoUrl,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../common.dart';
+import '../services/pickup_service.dart';
 import '../services/supabase_service.dart';
 import 'admin_screens.dart';
 import 'main_screen.dart';
@@ -97,6 +98,11 @@ class _AuthGateState extends State<AuthGate> {
               _isLoggedIn = true;
               cartController.customerName = nama;
             });
+            // Sambungkan keranjang, checkout, dan riwayat pesanan ke database.
+            pickupService.startSession(
+              idUser: (userData['id_user'] as num?)?.toInt(),
+              name: nama,
+            );
             return null; // sukses
           }
         }
@@ -127,6 +133,7 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   void _logout() {
+    pickupService.endSession(); // bersihkan keranjang & riwayat akun ini
     setState(() {
       _isLoggedIn = false;
       _currentAdmin = null;
