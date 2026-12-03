@@ -914,4 +914,84 @@ class SupabaseService {
 
     return result;
   }
+
+  static Future<Map<String, dynamic>> fetchAreaAndRoomCapacityStatus(int idCabang) async {
+    if (!isInitialized) return {};
+
+    try {
+      final mejaRows = await client
+          .from('meja')
+          .select('id_meja, area_meja, kapasitas, status_meja')
+          .eq('id_cabang', idCabang);
+
+      final Map<String, int> totalCapacityByArea = {
+        'Indoor (Non-Smoking)': 0,
+        'Indoor (Smoking)': 0,
+        'Outdoor': 0,
+      };
+
+      for (final m in mejaRows) {
+        final area = m['area_meja']?.toString() ?? 'Indoor (Non-Smoking)';
+        final cap = ((m['kapasitas'] as num?) ?? 4).toInt();
+        totalCapacityByArea[area] = (totalCapacityByArea[area] ?? 0) + cap;
+      }
+
+      final now = DateTime.now();
+      final todayStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+      final rsvRows = await client
+          .from('reservasi')
+          .select('area_pilihan, jumlah_tamu, jenis_reservasi, status_reservasi, ruangan(nama_ruangan), waktu')
+          .eq('id_cabang', idCabang)
+          .eq('tanggal_reservasi', todayStr)
+          .neq('status_reservasi', 'Dibatalkan')
+          .not('status_reservasi', 'ilike', '%selesai%');
+
+      final Map<String, int> usedGuestsByArea = {
+        'Indoor (Non-Smoking)': 0,
+        'Indoor (Smoking)': 0,
+        'Outdoor': 0,
+      };
+
+      final List<Map<String, dynamic>> activeEvents = [];
+
+      for (final r in rsvRows) {
+        final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
+        if (jenis.toLowerCase() == 'regular') {
+          final area = r['area_pilihan']?.toString() ?? 'Indoor (Non-Smoking)';
+          final tamu = ((r['jumlah_tamu'] as num?) ?? 0).toInt();
+          usedGuestsByArea[area] = (usedGuestsByArea[area] ?? 0) + tamu;
+        } else {
+          final roomObj = r['ruangan'] as Map<String, dynamic>?;
+          final roomName = roomObj?['nama_ruangan']?.toString() ?? 'Ruangan VIP';
+          final waktu = r['waktu']?.toString() ?? '18:00';
+          activeEvents.add({
+            'roomName': roomName,
+            'waktu': waktu.length >= 5 ? waktu.substring(0, 5) : waktu,
+          });
+        }
+      }
+
+      return {
+        'areas': {
+          'Indoor Non-Smoking': {
+            'total': totalCapacityByArea['Indoor (Non-Smoking)']! > 0 ? totalCapacityByArea['Indoor (Non-Smoking)']! : 40,
+            'terisi': usedGuestsByArea['Indoor (Non-Smoking)']!,
+          },
+          'Indoor Smoking': {
+            'total': totalCapacityByArea['Indoor (Smoking)']! > 0 ? totalCapacityByArea['Indoor (Smoking)']! : 20,
+            'terisi': usedGuestsByArea['Indoor (Smoking)']!,
+          },
+          'Outdoor Garden': {
+            'total': totalCapacityByArea['Outdoor']! > 0 ? totalCapacityByArea['Outdoor']! : 30,
+            'terisi': usedGuestsByArea['Outdoor']!,
+          },
+        },
+        'events': activeEvents,
+      };
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchAreaAndRoomCapacityStatus: $e');
+      return {};
+    }
+  }
 }

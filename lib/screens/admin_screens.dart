@@ -543,6 +543,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   int _reservasiEventCount = 2;
   List<Map<String, dynamic>> _recentOrders = [];
   List<Map<String, dynamic>> _recentReservations = [];
+  Map<String, dynamic> _areaCapacityData = {};
+  List<dynamic> _activeEvents = [];
   bool _isLoading = false;
 
   @override
@@ -565,6 +567,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
     try {
       final stats = await SupabaseService.fetchAdminDashboardStats(branch: widget.branch);
+      final branchId = adminMenuStore.branchIdOf(widget.branch) ?? 1;
+      final capData = await SupabaseService.fetchAreaAndRoomCapacityStatus(branchId);
+
       if (mounted) {
         setState(() {
           final dbOmset = stats['omsetHariIni'] as int? ?? 0;
@@ -582,6 +587,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           if (rRsv != null && rRsv.isNotEmpty) {
             _recentReservations = rRsv;
           }
+
+          _areaCapacityData = capData['areas'] as Map<String, dynamic>? ?? {};
+          _activeEvents = capData['events'] as List<dynamic>? ?? [];
         });
       }
     } catch (e) {
@@ -741,16 +749,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   Wrap(
                     spacing: 12,
                     runSpacing: 12,
-                    children: [
-                      _areaStatusTile(
-                          'Indoor Non-Smoking', '6 Tersedia', '2 Terisi', Icons.ac_unit),
-                      _areaStatusTile('Indoor Smoking', '3 Tersedia', '1 Terisi',
-                          Icons.smoking_rooms),
-                      _areaStatusTile(
-                          'Outdoor Garden', '4 Tersedia', '2 Terisi', Icons.deck),
-                      _areaStatusTile(
-                          'VIP Hall Room A', 'Dipesan (Event)', '18:00', Icons.meeting_room),
-                    ],
+                    children: _buildAreaStatusTiles(),
                   ),
                 ],
               ),
@@ -776,6 +775,58 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         );
       },
     );
+  }
+
+  List<Widget> _buildAreaStatusTiles() {
+    final defaultAreas = {
+      'Indoor Non-Smoking': {'total': 40, 'terisi': 2},
+      'Indoor Smoking': {'total': 20, 'terisi': 1},
+      'Outdoor Garden': {'total': 30, 'terisi': 2},
+    };
+
+    final areasToUse = _areaCapacityData.isNotEmpty ? _areaCapacityData : defaultAreas;
+    final List<Widget> tiles = [];
+
+    areasToUse.forEach((areaName, val) {
+      final map = val as Map<String, dynamic>;
+      final total = (map['total'] as num?)?.toInt() ?? 40;
+      final terisi = (map['terisi'] as num?)?.toInt() ?? 0;
+      final tersedia = (total - terisi).clamp(0, total);
+
+      final icon = switch (areaName) {
+        'Indoor Smoking' => Icons.smoking_rooms,
+        'Outdoor Garden' => Icons.deck,
+        _ => Icons.ac_unit,
+      };
+
+      tiles.add(_areaStatusTile(
+        areaName,
+        '$tersedia Tersedia',
+        '$terisi Terisi',
+        icon,
+      ));
+    });
+
+    if (_activeEvents.isEmpty) {
+      tiles.add(_areaStatusTile(
+        'VIP Hall Room A',
+        'Bebas / Tersedia',
+        '-',
+        Icons.meeting_room,
+      ));
+    } else {
+      for (final evt in _activeEvents) {
+        final evMap = evt as Map<String, dynamic>;
+        tiles.add(_areaStatusTile(
+          evMap['roomName']?.toString() ?? 'Ruangan VIP',
+          'Dipesan (Event)',
+          evMap['waktu']?.toString() ?? '18:00',
+          Icons.meeting_room,
+        ));
+      }
+    }
+
+    return tiles;
   }
 
   Widget _areaStatusTile(String title, String status1, String status2, IconData icon) {
