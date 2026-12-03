@@ -102,6 +102,7 @@ class MenuItemModel {
   final int rawPrice; // Digunakan untuk kalkulasi total harga
   final String category;
   final String description;
+  final String? photoUrl; // URL foto dari Supabase / Storage
 
   /// id_menu di database (null untuk menu contoh/dummy).
   final int? idMenu;
@@ -112,6 +113,7 @@ class MenuItemModel {
     required this.rawPrice,
     required this.category,
     required this.description,
+    this.photoUrl,
     this.idMenu,
   });
 }

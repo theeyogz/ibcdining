@@ -179,15 +179,28 @@ class _CartTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 72,
+              height: 72,
               color: const Color(0xFFEFEFEF),
-              borderRadius: BorderRadius.circular(10),
+              child: (item.menu.photoUrl != null && item.menu.photoUrl!.isNotEmpty)
+                  ? Image.network(
+                      item.menu.photoUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.fastfood_outlined,
+                        color: Colors.grey.shade400,
+                        size: 30,
+                      ),
+                    )
+                  : Icon(
+                      Icons.fastfood_outlined,
+                      color: Colors.grey.shade400,
+                      size: 30,
+                    ),
             ),
-            child: Icon(Icons.fastfood_outlined,
-                color: Colors.grey.shade400, size: 30),
           ),
           const SizedBox(width: 12),
           Expanded(
