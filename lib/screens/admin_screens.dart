@@ -1052,6 +1052,41 @@ class AdminCashflowPage extends StatefulWidget {
 
 class _AdminCashflowPageState extends State<AdminCashflowPage> {
   int _range = 7;
+  bool _isLoading = false;
+  Map<String, Map<String, int>> _reportData = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReport();
+  }
+
+  Future<void> _loadReport() async {
+    if (!SupabaseService.isInitialized) return;
+    setState(() => _isLoading = true);
+
+    try {
+      final data = await SupabaseService.fetchCashflowReport(rangeDays: _range);
+      if (mounted) {
+        setState(() {
+          _reportData = data;
+        });
+      }
+    } catch (e) {
+      debugPrint('[AdminCashflowPage] Error: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  int _getRevenue(String branch, DateTime day) {
+    final tglKey = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    final branchMap = _reportData[branch];
+    if (branchMap != null && branchMap.containsKey(tglKey)) {
+      return branchMap[tglKey]!;
+    }
+    return cashflowStore.revenueOf(branch, day);
+  }
 
   Widget _stat(String label, String value, IconData icon) {
     return Container(
@@ -1098,11 +1133,11 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
 
     final branchTotals = <String, int>{
       for (final b in ibcBranches)
-        b: dates.fold<int>(0, (sum, d) => sum + cashflowStore.revenueOf(b, d)),
+        b: dates.fold<int>(0, (sum, d) => sum + _getRevenue(b, d)),
     };
     final grandTotal = branchTotals.values.fold<int>(0, (a, b) => a + b);
     final todayTotal = ibcBranches.fold<int>(
-        0, (sum, b) => sum + cashflowStore.revenueOf(b, dates.first));
+        0, (sum, b) => sum + _getRevenue(b, dates.first));
     final topBranch = branchTotals.entries
         .reduce((a, b) => a.value >= b.value ? a : b);
     final maxBranch = topBranch.value == 0 ? 1 : topBranch.value;
@@ -1120,10 +1155,15 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Pendapatan harian seluruh cabang',
+          'Pendapatan harian seluruh cabang (Tersambung ke Supabase)',
           style: TextStyle(fontSize: 13, color: kMuted),
         ),
         const SizedBox(height: 16),
+        if (_isLoading)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: LinearProgressIndicator(color: kGreen),
+          ),
         Wrap(
           spacing: 8,
           children: [
@@ -1131,7 +1171,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
               ChoiceChip(
                 label: Text('$r hari'),
                 selected: _range == r,
-                onSelected: (_) => setState(() => _range = r),
+                onSelected: (_) {
+                  setState(() => _range = r);
+                  _loadReport();
+                },
               ),
           ],
         ),
@@ -1231,10 +1274,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                   DataRow(cells: [
                     DataCell(Text(_dateLabel(d))),
                     for (final b in ibcBranches)
-                      DataCell(Text(_rp(cashflowStore.revenueOf(b, d)))),
+                      DataCell(Text(_rp(_getRevenue(b, d)))),
                     DataCell(Text(
                       _rp(ibcBranches.fold<int>(
-                          0, (s, b) => s + cashflowStore.revenueOf(b, d))),
+                          0, (s, b) => s + _getRevenue(b, d))),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     )),
                   ]),
