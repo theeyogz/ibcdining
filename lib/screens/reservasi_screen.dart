@@ -1048,6 +1048,23 @@ class _ReservasiViewState extends State<ReservasiView> {
               _ticketRow('Jumlah tamu', '$guests Orang'),
               _ticketRow('Area meja', area),
               const Divider(color: borderColor),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE7ECE8),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text(
+                  'Ketentuan Kedatangan: Pelanggan wajib terkonfirmasi hadir paling lambat 15 menit sebelum jam reservasi. Apabila belum terkonfirmasi H-15 menit dari jam reservasi, sistem akan membatalkan reservasi secara otomatis dan mengembalikan slot meja.',
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.45,
+                    color: textColor,
+                  ),
+                ),
+              ),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,

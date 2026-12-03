@@ -722,4 +722,239 @@ class SupabaseService {
       rethrow;
     }
   }
+
+  // ==========================================
+  // MANAJEMEN RESERVASI & DASHBOARD STATS ADMIN
+  // ==========================================
+
+  static Future<List<Map<String, dynamic>>> fetchAdminReservations({
+    int? idCabang,
+    String? namaCabang,
+  }) async {
+    if (!isInitialized) return [];
+
+    try {
+      var query = client.from('reservasi').select('''
+        *,
+        users ( nama, email, no_telp ),
+        cabang ( id_cabang, nama_cabang ),
+        ruangan ( id_ruangan, nama_ruangan ),
+        paket_reservasi ( id_paket, nama_paket, harga_per_pax ),
+        pembayaran ( id_pembayaran, kode_pembayaran, jenis_pembayaran, kategori_tagihan, jumlah_pembayaran, status_pembayaran )
+      ''');
+
+      if (idCabang != null) {
+        query = query.eq('id_cabang', idCabang);
+      }
+
+      final response = await query.order('id_reservasi', ascending: false);
+      final List<dynamic> rows = response as List<dynamic>;
+
+      if (namaCabang != null && namaCabang.isNotEmpty) {
+        return rows
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((r) {
+              final cMap = r['cabang'] as Map<String, dynamic>?;
+              final cName = cMap?['nama_cabang']?.toString() ?? '';
+              return cName.isEmpty || cName.toLowerCase() == namaCabang.toLowerCase();
+            })
+            .toList();
+      }
+
+      return rows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchAdminReservations: $e');
+      return [];
+    }
+  }
+
+  static Future<void> updateAdminReservationStatus(
+    int idReservasi,
+    String status,
+  ) async {
+    if (!isInitialized) return;
+
+    try {
+      await client
+          .from('reservasi')
+          .update({'status_reservasi': status})
+          .eq('id_reservasi', idReservasi);
+    } catch (e) {
+      debugPrint('[SupabaseService] Error updateAdminReservationStatus: $e');
+      rethrow;
+    }
+  }
+
+  static Future<void> updateAdminEventPaymentStatus(
+    int idReservasi,
+    String statusBayar,
+  ) async {
+    if (!isInitialized) return;
+
+    try {
+      await client
+          .from('reservasi')
+          .update({'status_reservasi': statusBayar})
+          .eq('id_reservasi', idReservasi);
+
+      final existingPay = await client
+          .from('pembayaran')
+          .select('id_pembayaran')
+          .eq('id_reservasi', idReservasi)
+          .maybeSingle();
+
+      if (existingPay != null) {
+        await client
+            .from('pembayaran')
+            .update({
+              'status_pembayaran': statusBayar.contains('Lunas') ? 'Berhasil' : 'Pending',
+              'kategori_tagihan': statusBayar.contains('Lunas') ? 'Lunas_100' : 'DP_50',
+            })
+            .eq('id_reservasi', idReservasi);
+      }
+    } catch (e) {
+      debugPrint('[SupabaseService] Error updateAdminEventPaymentStatus: $e');
+      rethrow;
+    }
+  }
+
+  static Future<Map<String, dynamic>> fetchAdminDashboardStats({
+    String? branch,
+    int? idCabang,
+  }) async {
+    if (!isInitialized) {
+      return {
+        'omsetHariIni': 0,
+        'pesananPickupCount': 0,
+        'reservasiRegularCount': 0,
+        'reservasiEventCount': 0,
+        'recentOrders': <Map<String, dynamic>>[],
+        'recentReservations': <Map<String, dynamic>>[],
+      };
+    }
+
+    try {
+      final now = DateTime.now();
+      final todayStr =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+      // 1. Pickup Hari Ini
+      var pickupQuery = client
+          .from('pickup')
+          .select('id_pickup, kode_pesanan, nama_pengambil, total_harga, status, tanggal, waktu_pickup, cabang(nama_cabang)')
+          .eq('tanggal', todayStr)
+          .neq('status', 'Dibatalkan');
+
+      if (idCabang != null) {
+        pickupQuery = pickupQuery.eq('id_cabang', idCabang);
+      }
+
+      final pickupRows = await pickupQuery.order('id_pickup', ascending: false);
+      final List<dynamic> pList = pickupRows as List<dynamic>;
+
+      int totalPickupOmset = 0;
+      for (final p in pList) {
+        totalPickupOmset += ((p['total_harga'] as num?) ?? 0).toInt();
+      }
+
+      // 2. Reservasi Hari Ini
+      var rsvQuery = client
+          .from('reservasi')
+          .select('*, users(nama, no_telp), cabang(nama_cabang), ruangan(nama_ruangan)')
+          .eq('tanggal_reservasi', todayStr)
+          .neq('status_reservasi', 'Dibatalkan');
+
+      if (idCabang != null) {
+        rsvQuery = rsvQuery.eq('id_cabang', idCabang);
+      }
+
+      final rsvRows = await rsvQuery.order('id_reservasi', ascending: false);
+      final List<dynamic> rList = rsvRows as List<dynamic>;
+
+      int regCount = 0;
+      int evtCount = 0;
+      int totalEventOmset = 0;
+
+      for (final r in rList) {
+        final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
+        if (jenis.toLowerCase() == 'regular') {
+          regCount++;
+        } else {
+          evtCount++;
+          totalEventOmset += ((r['total_estimasi'] as num?) ?? 0).toInt();
+        }
+      }
+
+      return {
+        'omsetHariIni': totalPickupOmset + totalEventOmset,
+        'pesananPickupCount': pList.length,
+        'reservasiRegularCount': regCount,
+        'reservasiEventCount': evtCount,
+        'recentOrders': pList.take(5).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        'recentReservations': rList.take(5).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+      };
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchAdminDashboardStats: $e');
+      return {
+        'omsetHariIni': 0,
+        'pesananPickupCount': 0,
+        'reservasiRegularCount': 0,
+        'reservasiEventCount': 0,
+        'recentOrders': <Map<String, dynamic>>[],
+        'recentReservations': <Map<String, dynamic>>[],
+      };
+    }
+  }
+
+  static Future<Map<String, Map<String, int>>> fetchCashflowReport({
+    int rangeDays = 7,
+  }) async {
+    final result = <String, Map<String, int>>{};
+    if (!isInitialized) return result;
+
+    try {
+      final now = DateTime.now();
+      final startDate = now.subtract(Duration(days: rangeDays));
+
+      final pickupRows = await client
+          .from('pickup')
+          .select('total_harga, tanggal, cabang(nama_cabang)')
+          .gte('tanggal', '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}')
+          .neq('status', 'Dibatalkan');
+
+      for (final row in pickupRows) {
+        final cabangObj = row['cabang'] as Map<String, dynamic>?;
+        final branchName = cabangObj?['nama_cabang']?.toString() ?? 'Lainnya';
+        final rawTgl = row['tanggal']?.toString() ?? '';
+        final price = ((row['total_harga'] as num?) ?? 0).toInt();
+
+        if (rawTgl.isNotEmpty) {
+          result.putIfAbsent(branchName, () => {});
+          result[branchName]![rawTgl] = (result[branchName]![rawTgl] ?? 0) + price;
+        }
+      }
+
+      final rsvRows = await client
+          .from('reservasi')
+          .select('total_estimasi, tanggal_reservasi, cabang(nama_cabang)')
+          .gte('tanggal_reservasi', '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}')
+          .neq('status_reservasi', 'Dibatalkan');
+
+      for (final row in rsvRows) {
+        final cabangObj = row['cabang'] as Map<String, dynamic>?;
+        final branchName = cabangObj?['nama_cabang']?.toString() ?? 'Lainnya';
+        final rawTgl = row['tanggal_reservasi']?.toString() ?? '';
+        final price = ((row['total_estimasi'] as num?) ?? 0).toInt();
+
+        if (rawTgl.isNotEmpty) {
+          result.putIfAbsent(branchName, () => {});
+          result[branchName]![rawTgl] = (result[branchName]![rawTgl] ?? 0) + price;
+        }
+      }
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchCashflowReport: $e');
+    }
+
+    return result;
+  }
 }
