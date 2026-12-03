@@ -999,8 +999,8 @@ class SupabaseService {
 
 
 
-  static Future<int> resolveBranchId(String branchName) async {
-    if (!isInitialized) return 1;
+  static Future<int?> resolveBranchId(String branchName) async {
+    if (!isInitialized) return null;
 
     try {
       final cleanName = branchName.trim();
@@ -1010,23 +1010,21 @@ class SupabaseService {
           .ilike('nama_cabang', cleanName)
           .maybeSingle();
 
-      int branchId = 1;
+      int branchId;
       if (existing != null) {
-        final val = existing['id_cabang'];
-        if (val is num) branchId = val.toInt();
+        branchId = (existing['id_cabang'] as num).toInt();
       } else {
         final inserted = await client
             .from('cabang')
             .insert({
-              'nama_cabang': cleanName,
-              'alamat_cabang': 'Alamat $cleanName',
-              'no_telp_cabang': '08123456789',
-            })
+          'nama_cabang': cleanName,
+          'alamat_cabang': 'Alamat $cleanName',
+          'no_telp_cabang': '08123456789',
+        })
             .select('id_cabang')
             .single();
 
-        final val = inserted['id_cabang'];
-        if (val is num) branchId = val.toInt();
+        branchId = (inserted['id_cabang'] as num).toInt();
       }
 
       // Auto-seed default tables (meja) and rooms (ruangan) if not present for this branch
@@ -1067,8 +1065,7 @@ class SupabaseService {
       return branchId;
     } catch (e) {
       debugPrint('[SupabaseService] Error resolveBranchId: $e');
+      return null;
     }
-
-    return 1;
   }
 }

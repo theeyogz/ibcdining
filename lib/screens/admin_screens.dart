@@ -95,8 +95,9 @@ class AdminMenuStore extends ChangeNotifier {
   final Set<String> _loadingBranches = {};
   final Map<String, String> _errors = {};
 
-  Future<int> branchIdOf(String branch) async =>
-      await SupabaseService.resolveBranchId(branch);
+  // REVISI: sekarang nullable (null = cabang belum terdaftar di database)
+  Future<int?> branchIdOf(String branch) =>
+      SupabaseService.resolveBranchId(branch);
 
   bool isLoading(String branch) => _loadingBranches.contains(branch);
   String? errorOf(String branch) => _errors[branch];
@@ -110,6 +111,13 @@ class AdminMenuStore extends ChangeNotifier {
     if (_loadedBranches.contains(branch) && !forceRefresh) return;
 
     final idCabang = await SupabaseService.resolveBranchId(branch);
+
+    // REVISI: jangan lanjut kalau cabang tidak ditemukan
+    if (idCabang == null) {
+      _errors[branch] = 'Cabang belum terdaftar di database.';
+      notifyListeners();
+      return;
+    }
 
     _loadingBranches.add(branch);
     _errors.remove(branch);
@@ -525,10 +533,11 @@ class AdminDashboardPage extends StatefulWidget {
 }
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
-  int _omsetHariIni = 4850000;
-  int _pesananPickupCount = 7;
-  int _reservasiRegularCount = 5;
-  int _reservasiEventCount = 2;
+  // REVISI: angka awal 0 (bukan data dummy)
+  int _omsetHariIni = 0;
+  int _pesananPickupCount = 0;
+  int _reservasiRegularCount = 0;
+  int _reservasiEventCount = 0;
   List<Map<String, dynamic>> _recentOrders = [];
   List<Map<String, dynamic>> _recentReservations = [];
   Map<String, dynamic> _areaCapacityData = {};
@@ -549,31 +558,51 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     }
   }
 
+  // REVISI: reset data kalau cabang tidak ditemukan, dan selalu assign hasil
   Future<void> _loadStats() async {
     if (!SupabaseService.isInitialized) return;
     setState(() => _isLoading = true);
 
     try {
+      adminMenuStore.loadBranch(widget.branch); // supaya Total Menu ikut ter-load
+
       final branchId = await adminMenuStore.branchIdOf(widget.branch);
-      final stats = await SupabaseService.fetchAdminDashboardStats(branch: widget.branch, idCabang: branchId);
-      final capData = await SupabaseService.fetchAreaAndRoomCapacityStatus(branchId);
+
+      if (branchId == null) {
+        if (mounted) {
+          setState(() {
+            _omsetHariIni = 0;
+            _pesananPickupCount = 0;
+            _reservasiRegularCount = 0;
+            _reservasiEventCount = 0;
+            _recentOrders = [];
+            _recentReservations = [];
+            _areaCapacityData = {};
+            _activeEvents = [];
+          });
+        }
+        return;
+      }
+
+      final stats = await SupabaseService.fetchAdminDashboardStats(
+          branch: widget.branch, idCabang: branchId);
+      final capData =
+      await SupabaseService.fetchAreaAndRoomCapacityStatus(branchId);
 
       if (mounted) {
         setState(() {
           _omsetHariIni = stats['omsetHariIni'] as int? ?? 0;
-          _pesananPickupCount = stats['pesananPickupCount'] as int? ?? _pesananPickupCount;
-          _reservasiRegularCount = stats['reservasiRegularCount'] as int? ?? _reservasiRegularCount;
-          _reservasiEventCount = stats['reservasiEventCount'] as int? ?? _reservasiEventCount;
+          _pesananPickupCount = stats['pesananPickupCount'] as int? ?? 0;
+          _reservasiRegularCount =
+              stats['reservasiRegularCount'] as int? ?? 0;
+          _reservasiEventCount = stats['reservasiEventCount'] as int? ?? 0;
 
-          final rOrders = stats['recentOrders'] as List<Map<String, dynamic>>?;
-          if (rOrders != null && rOrders.isNotEmpty) {
-            _recentOrders = rOrders;
-          }
-
-          final rRsv = stats['recentReservations'] as List<Map<String, dynamic>>?;
-          if (rRsv != null && rRsv.isNotEmpty) {
-            _recentReservations = rRsv;
-          }
+          _recentOrders = (stats['recentOrders'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+              [];
+          _recentReservations = (stats['recentReservations'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+              [];
 
           _areaCapacityData = capData['areas'] as Map<String, dynamic>? ?? {};
           _activeEvents = capData['events'] as List<dynamic>? ?? [];
@@ -893,12 +922,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     }
 
     final displayOrders = _recentOrders.map((r) => {
-          'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
-          'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
-          'jam': r['waktu_pickup']?.toString() ?? '10:00',
-          'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
-          'status': r['status']?.toString() ?? 'Diproses',
-        }).toList();
+      'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
+      'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
+      'jam': r['waktu_pickup']?.toString() ?? '10:00',
+      'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
+      'status': r['status']?.toString() ?? 'Diproses',
+    }).toList();
 
     return Container(
       padding: const EdgeInsets.all(20),
