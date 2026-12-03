@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../common.dart';
+import '../services/supabase_service.dart';
 
 // ==========================================
 // 1. MODEL DATA RESERVASI REGULAR
@@ -31,7 +33,7 @@ extension AreaMejaX on AreaMeja {
   }
 }
 
-enum StatusRegular { menunggu, ditempati }
+enum StatusRegular { menunggu, ditempati, dibatalkan }
 
 extension StatusRegularX on StatusRegular {
   String get label {
@@ -40,6 +42,8 @@ extension StatusRegularX on StatusRegular {
         return 'Menunggu';
       case StatusRegular.ditempati:
         return 'Ditempati';
+      case StatusRegular.dibatalkan:
+        return 'Dibatalkan (H-15 Min)';
     }
   }
 
@@ -49,6 +53,8 @@ extension StatusRegularX on StatusRegular {
         return Colors.orange;
       case StatusRegular.ditempati:
         return Colors.blue;
+      case StatusRegular.dibatalkan:
+        return Colors.red;
     }
   }
 }
@@ -63,6 +69,7 @@ class AdminReservasiRegular {
   final AreaMeja areaMeja;
   final String nomorMeja;
   StatusRegular status;
+  final int? dbId;
 
   AdminReservasiRegular({
     required this.id,
@@ -74,6 +81,7 @@ class AdminReservasiRegular {
     required this.areaMeja,
     required this.nomorMeja,
     this.status = StatusRegular.menunggu,
+    this.dbId,
   });
 }
 
@@ -123,6 +131,7 @@ class AdminReservasiEvent {
   final int porsi;
   final int totalBill;
   StatusBayarEvent statusBayar;
+  final int? dbId;
 
   AdminReservasiEvent({
     required this.id,
@@ -136,6 +145,7 @@ class AdminReservasiEvent {
     required this.porsi,
     required this.totalBill,
     this.statusBayar = StatusBayarEvent.menungguDP,
+    this.dbId,
   });
 
   int get dpAmount => (totalBill * 0.5).round();
@@ -258,8 +268,189 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   int _pageEvent = 0;
   static const int _perPage = 5;
 
+  bool _isLoading = false;
+
+  bool _isPastConfirmationDeadline(String tanggalStr, String jamStr) {
+    if (tanggalStr.isEmpty || jamStr.isEmpty) return false;
+    final parsedDate = DateTime.tryParse(tanggalStr);
+    if (parsedDate == null) return false;
+
+    final timeParts = jamStr.split(':');
+    final hour = int.tryParse(timeParts.isNotEmpty ? timeParts[0] : '');
+    final minute = int.tryParse(timeParts.length > 1 ? timeParts[1] : '0') ?? 0;
+    if (hour == null) return false;
+
+    final reservationTime = DateTime(parsedDate.year, parsedDate.month, parsedDate.day, hour, minute);
+    final deadline = reservationTime.subtract(const Duration(minutes: 15));
+
+    return DateTime.now().isAfter(deadline);
+  }
+
+  Timer? _autoRefreshTimer;
+  DateTime _lastActionTime = DateTime(2000);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFromSupabase();
+    // Auto-refresh every 5 seconds, only updates state if database data changes
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _loadFromSupabase(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadFromSupabase({bool silent = false}) async {
+    if (!SupabaseService.isInitialized) return;
+    if (silent && DateTime.now().difference(_lastActionTime) < const Duration(seconds: 4)) {
+      return; // Hindari race condition saat admin baru saja melakukan aksi
+    }
+    if (!silent) setState(() => _isLoading = true);
+
+    try {
+      final rows = await SupabaseService.fetchAdminReservations(namaCabang: widget.branch);
+
+      // Jika silent (auto-refresh poll), cek apakah ada perubahan data di database
+      if (silent) {
+        final currentRegularSig = _regularReservations.map((r) => '${r.id}-${r.status}').toSet();
+        final currentEventSig = _eventReservations.map((e) => '${e.id}-${e.statusBayar}').toSet();
+
+        final fetchedRegularSig = rows
+            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() == 'regular')
+            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
+            .toSet();
+        final fetchedEventSig = rows
+            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() != 'regular')
+            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
+            .toSet();
+
+        if (currentRegularSig.length == fetchedRegularSig.length &&
+            currentRegularSig.containsAll(fetchedRegularSig) &&
+            currentEventSig.length == fetchedEventSig.length &&
+            currentEventSig.containsAll(fetchedEventSig)) {
+          return; // Tidak ada perubahan di database, abaikan polling!
+        }
+      }
+
+      if (rows.isNotEmpty) {
+        final List<AdminReservasiRegular> fetchedRegular = [];
+        final List<AdminReservasiEvent> fetchedEvent = [];
+
+        for (final r in rows) {
+          final int? dbId = (r['id_reservasi'] as num?)?.toInt();
+          final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
+          final userMap = r['users'] as Map<String, dynamic>?;
+          final nama = userMap?['nama']?.toString() ?? r['nama_pemesan']?.toString() ?? 'Pelanggan';
+          final phone = userMap?['no_telp']?.toString() ?? r['no_hp']?.toString() ?? '-';
+          final tgl = r['tanggal_reservasi']?.toString() ?? '';
+          final wkt = r['waktu']?.toString() ?? '';
+          final code = r['kode_reservasi']?.toString() ?? 'RSV-$dbId';
+
+          if (jenis.toLowerCase() == 'regular') {
+            final areaStr = (r['area_pilihan'] ?? '').toString().toLowerCase();
+            final area = areaStr.contains('smoking') && !areaStr.contains('non')
+                ? AreaMeja.indoorSmoking
+                : (areaStr.contains('outdoor') ? AreaMeja.outdoor : AreaMeja.indoorNonSmoking);
+            final statusStr = (r['status_reservasi'] ?? '').toString();
+
+            StatusRegular status = StatusRegular.menunggu;
+            if (statusStr.contains('Batal') || statusStr.contains('batal')) {
+              status = StatusRegular.dibatalkan;
+            } else if (statusStr.contains('Ditempati')) {
+              status = StatusRegular.ditempati;
+            } else {
+              // Pengecekan aturan H-15 menit sebelum jam reservasi
+              if (_isPastConfirmationDeadline(tgl, wkt)) {
+                status = StatusRegular.dibatalkan;
+                if (dbId != null) {
+                  SupabaseService.updateAdminReservationStatus(dbId, 'Dibatalkan');
+                }
+              }
+            }
+
+            fetchedRegular.add(AdminReservasiRegular(
+              id: code,
+              namaPelanggan: nama,
+              noHp: phone,
+              tanggal: tgl,
+              jam: wkt,
+              jumlahTamu: ((r['jumlah_tamu'] as num?) ?? 1).toInt(),
+              areaMeja: area,
+              nomorMeja: r['nomor_meja']?.toString() ?? 'Meja Regular',
+              status: status,
+              dbId: dbId,
+            ));
+          } else {
+            final roomObj = r['ruangan'] as Map<String, dynamic>?;
+            final roomName = roomObj?['nama_ruangan']?.toString() ?? 'Ruangan VIP';
+            final pkgObj = r['paket_reservasi'] as Map<String, dynamic>?;
+            final pkgName = pkgObj?['nama_paket']?.toString() ?? 'Paket Standard';
+            final statusStr = (r['status_reservasi'] ?? '').toString();
+
+            StatusBayarEvent stBayar = StatusBayarEvent.menungguDP;
+            if (statusStr.contains('Batal') || statusStr.contains('batal')) {
+              stBayar = StatusBayarEvent.menungguDP;
+            } else if (statusStr.contains('Lunas') || statusStr.contains('100%')) {
+              stBayar = StatusBayarEvent.lunas100;
+            } else if (statusStr.contains('DP') || statusStr.contains('Aktif')) {
+              stBayar = StatusBayarEvent.dp50;
+            } else {
+              final List payList = (r['pembayaran'] as List?) ?? const [];
+              if (payList.isNotEmpty) {
+                final payMap = Map<String, dynamic>.from(payList.first as Map);
+                final rawDeadline = payMap['batas_waktu_bayar']?.toString();
+                if (rawDeadline != null && rawDeadline.isNotEmpty) {
+                  final deadline = DateTime.tryParse(rawDeadline);
+                  if (deadline != null && DateTime.now().isAfter(deadline.toLocal())) {
+                    if (dbId != null) {
+                      SupabaseService.updateAdminReservationStatus(dbId, 'Dibatalkan');
+                    }
+                  }
+                }
+              }
+            }
+
+            fetchedEvent.add(AdminReservasiEvent(
+              id: code,
+              namaPemesan: nama,
+              noHp: phone,
+              tanggal: tgl,
+              jam: wkt,
+              jenisAcara: r['jenis_acara']?.toString() ?? 'Private Event',
+              ruangan: roomName,
+              paket: pkgName,
+              porsi: ((r['jumlah_porsi'] as num?) ?? (r['jumlah_tamu'] as num?) ?? 30).toInt(),
+              totalBill: ((r['total_estimasi'] as num?) ?? 0).toInt(),
+              statusBayar: stBayar,
+              dbId: dbId,
+            ));
+          }
+        }
+
+        setState(() {
+          _regularReservations.clear();
+          _regularReservations.addAll(fetchedRegular);
+          _eventReservations.clear();
+          _eventReservations.addAll(fetchedEvent);
+        });
+      }
+    } catch (e) {
+      debugPrint('[AdminReservasiPage] Error _loadFromSupabase: $e');
+    } finally {
+      if (!silent && mounted) setState(() => _isLoading = false);
+    }
+  }
+
   List<AdminReservasiRegular> get _filteredRegular {
     return _regularReservations.where((r) {
+      // Exclude Selesai from active table view
+      if (r.status.label.toLowerCase().contains('selesai')) return false;
+
       final q = _searchQuery.toLowerCase();
       final cocokCari = q.isEmpty ||
           r.namaPelanggan.toLowerCase().contains(q) ||
@@ -291,10 +482,17 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     }).toList();
   }
 
-  void _konfirmasiDitempati(AdminReservasiRegular r) {
+  Future<void> _konfirmasiDitempati(AdminReservasiRegular r) async {
+    _lastActionTime = DateTime.now();
     setState(() {
       r.status = StatusRegular.ditempati;
     });
+
+    if (r.dbId != null) {
+      await SupabaseService.updateAdminReservationStatus(r.dbId!, 'Ditempati');
+    }
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -304,10 +502,17 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     );
   }
 
-  void _konfirmasiSelesai(AdminReservasiRegular r) {
+  Future<void> _konfirmasiSelesai(AdminReservasiRegular r) async {
+    _lastActionTime = DateTime.now();
     setState(() {
       _regularReservations.removeWhere((item) => item.id == r.id);
     });
+
+    if (r.dbId != null) {
+      await SupabaseService.updateAdminReservationStatus(r.dbId!, 'Selesai');
+    }
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -351,11 +556,17 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               backgroundColor: kGreen,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
+            onPressed: () async {
               setState(() {
                 e.statusBayar = StatusBayarEvent.lunas100;
               });
               Navigator.pop(ctx);
+
+              if (e.dbId != null) {
+                await SupabaseService.updateAdminEventPaymentStatus(e.dbId!, 'Lunas (100%)');
+              }
+
+              if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
@@ -371,10 +582,16 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     );
   }
 
-  void _bebaskanRuanganEvent(AdminReservasiEvent e) {
+  Future<void> _bebaskanRuanganEvent(AdminReservasiEvent e) async {
     setState(() {
       _eventReservations.removeWhere((item) => item.id == e.id);
     });
+
+    if (e.dbId != null) {
+      await SupabaseService.updateAdminReservationStatus(e.dbId!, 'Selesai');
+    }
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -401,11 +618,17 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               backgroundColor: Colors.red,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
+            onPressed: () async {
               setState(() {
                 _eventReservations.removeWhere((item) => item.id == e.id);
               });
               Navigator.pop(ctx);
+
+              if (e.dbId != null) {
+                await SupabaseService.updateAdminReservationStatus(e.dbId!, 'Dibatalkan');
+              }
+
+              if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
@@ -774,16 +997,28 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                 label: const Text('Konfirmasi Ditempati'),
                 onPressed: () => _konfirmasiDitempati(r),
               )
-            : ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                ),
-                icon: const Icon(Icons.exit_to_app, size: 16),
-                label: const Text('Selesai / Kosongkan'),
-                onPressed: () => _konfirmasiSelesai(r),
-              ),
+            : (r.status == StatusRegular.ditempati
+                ? ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
+                    icon: const Icon(Icons.exit_to_app, size: 16),
+                    label: const Text('Selesai & Kosongkan Meja'),
+                    onPressed: () => _konfirmasiSelesai(r),
+                  )
+                : Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'Otomatis Dibatalkan (H-15)',
+                      style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold),
+                    ),
+                  )),
       ),
     ]);
   }

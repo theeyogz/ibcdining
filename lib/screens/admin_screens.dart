@@ -527,10 +527,69 @@ class _AdminShellState extends State<AdminShell> {
 // DASHBOARD & PLACEHOLDER
 // ==========================================
 
-class AdminDashboardPage extends StatelessWidget {
+class AdminDashboardPage extends StatefulWidget {
   final String branch;
 
   const AdminDashboardPage({super.key, required this.branch});
+
+  @override
+  State<AdminDashboardPage> createState() => _AdminDashboardPageState();
+}
+
+class _AdminDashboardPageState extends State<AdminDashboardPage> {
+  int _omsetHariIni = 4850000;
+  int _pesananPickupCount = 7;
+  int _reservasiRegularCount = 5;
+  int _reservasiEventCount = 2;
+  List<Map<String, dynamic>> _recentOrders = [];
+  List<Map<String, dynamic>> _recentReservations = [];
+  bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats();
+  }
+
+  @override
+  void didUpdateWidget(AdminDashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.branch != widget.branch) {
+      _loadStats();
+    }
+  }
+
+  Future<void> _loadStats() async {
+    if (!SupabaseService.isInitialized) return;
+    setState(() => _isLoading = true);
+
+    try {
+      final stats = await SupabaseService.fetchAdminDashboardStats(branch: widget.branch);
+      if (mounted) {
+        setState(() {
+          final dbOmset = stats['omsetHariIni'] as int? ?? 0;
+          if (dbOmset > 0) _omsetHariIni = dbOmset;
+          _pesananPickupCount = stats['pesananPickupCount'] as int? ?? _pesananPickupCount;
+          _reservasiRegularCount = stats['reservasiRegularCount'] as int? ?? _reservasiRegularCount;
+          _reservasiEventCount = stats['reservasiEventCount'] as int? ?? _reservasiEventCount;
+
+          final rOrders = stats['recentOrders'] as List<Map<String, dynamic>>?;
+          if (rOrders != null && rOrders.isNotEmpty) {
+            _recentOrders = rOrders;
+          }
+
+          final rRsv = stats['recentReservations'] as List<Map<String, dynamic>>?;
+          if (rRsv != null && rRsv.isNotEmpty) {
+            _recentReservations = rRsv;
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('[AdminDashboardPage] Error loading stats: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
 
   Widget _stat(String label, String value, IconData icon, {Color? iconColor}) {
     return Container(
@@ -583,7 +642,7 @@ class AdminDashboardPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([adminMenuStore, cartController]),
       builder: (context, _) {
-        final items = adminMenuStore.itemsOf(branch);
+        final items = adminMenuStore.itemsOf(widget.branch);
         final available = items.where((e) => e.available).length;
         final isWide = MediaQuery.of(context).size.width >= 900;
 
@@ -607,14 +666,14 @@ class AdminDashboardPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Ringkasan data real-time untuk $branch',
+                      'Ringkasan data real-time untuk ${widget.branch}',
                       style: const TextStyle(fontSize: 13, color: kMuted),
                     ),
                   ],
                 ),
                 Chip(
                   avatar: const Icon(Icons.storefront, size: 16, color: kGreen),
-                  label: Text(branch,
+                  label: Text(widget.branch,
                       style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -625,20 +684,27 @@ class AdminDashboardPage extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 20),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(color: kGreen),
+              ),
 
             // Stat Cards Grid
             Wrap(
               spacing: 16,
               runSpacing: 16,
               children: [
-                _stat('Omset Hari Ini', 'Rp 4.850.000', Icons.payments_outlined,
+                _stat('Omset Hari Ini', rupiah(_omsetHariIni), Icons.payments_outlined,
                     iconColor: Colors.green),
-                _stat('Pesanan Pickup', '7 Pesanan', Icons.receipt_long_outlined,
+                _stat('Pesanan Pickup', '$_pesananPickupCount Pesanan', Icons.receipt_long_outlined,
                     iconColor: Colors.orange),
-                _stat('Reservasi Regular', '5 Reservasi', Icons.event_seat_outlined,
+                _stat('Reservasi Regular', '$_reservasiRegularCount Reservasi', Icons.event_seat_outlined,
                     iconColor: Colors.blue),
-                _stat('Reservasi Event', '2 Event', Icons.celebration,
+                _stat('Reservasi Event', '$_reservasiEventCount Event', Icons.celebration,
                     iconColor: Colors.purple),
+                _stat('Reservasi Berlangsung', '${_reservasiRegularCount + _reservasiEventCount} Aktif', Icons.event_available,
+                    iconColor: Colors.indigo),
                 _stat('Total Menu', '${items.length} Menu', Icons.restaurant_menu),
                 _stat('Menu Tersedia', '$available Menu', Icons.check_circle_outline,
                     iconColor: Colors.teal),
@@ -754,11 +820,21 @@ class AdminDashboardPage extends StatelessWidget {
   }
 
   Widget _buildRecentOrdersCard() {
-    final recentOrders = [
+    final defaultOrders = [
       {'id': 'ORD-001', 'nama': 'Budi Santoso', 'jam': '10:30', 'total': 'Rp 51.000', 'status': 'Diproses'},
       {'id': 'ORD-002', 'nama': 'Siti Aminah', 'jam': '10:45', 'total': 'Rp 22.000', 'status': 'Siap Diambil'},
       {'id': 'ORD-003', 'nama': 'Andi Wijaya', 'jam': '11:00', 'total': 'Rp 62.000', 'status': 'Diambil'},
     ];
+
+    final displayOrders = _recentOrders.isNotEmpty
+        ? _recentOrders.map((r) => {
+              'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
+              'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
+              'jam': r['waktu_pickup']?.toString() ?? '10:00',
+              'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
+              'status': r['status']?.toString() ?? 'Diproses',
+            }).toList()
+        : defaultOrders;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -781,7 +857,7 @@ class AdminDashboardPage extends StatelessWidget {
             ],
           ),
           const Divider(height: 20),
-          for (final o in recentOrders) ...[
+          for (final o in displayOrders) ...[
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -805,7 +881,7 @@ class AdminDashboardPage extends StatelessWidget {
                 ),
               ),
             ),
-            if (o != recentOrders.last) const Divider(height: 8),
+            if (o != displayOrders.last) const Divider(height: 8),
           ],
         ],
       ),
@@ -813,11 +889,30 @@ class AdminDashboardPage extends StatelessWidget {
   }
 
   Widget _buildRecentReservationsCard() {
-    final recentReservations = [
+    final defaultReservations = [
       {'id': 'RSV-REG-001', 'nama': 'Budi Santoso', 'detail': 'Meja A-04 (4 Tamu)', 'jam': '18:30', 'type': 'Regular'},
       {'id': 'RSV-EVT-001', 'nama': 'PT Jaya Abadi', 'detail': 'VIP Hall (50 Porsi)', 'jam': '18:00', 'type': 'Event'},
       {'id': 'RSV-REG-003', 'nama': 'Andi Wijaya', 'detail': 'Meja SMK-01 (6 Tamu)', 'jam': '19:15', 'type': 'Regular'},
     ];
+
+    final displayReservations = _recentReservations.isNotEmpty
+        ? _recentReservations.map((r) {
+            final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
+            final userObj = r['users'] as Map<String, dynamic>?;
+            final nama = userObj?['nama']?.toString() ?? 'Pelanggan';
+            final roomObj = r['ruangan'] as Map<String, dynamic>?;
+            final roomName = roomObj?['nama_ruangan']?.toString() ?? 'VIP Room';
+            final guests = (r['jumlah_tamu'] as num?)?.toInt() ?? 1;
+
+            return {
+              'id': r['kode_reservasi']?.toString() ?? 'RSV-${r['id_reservasi']}',
+              'nama': nama,
+              'detail': jenis.toLowerCase() == 'regular' ? 'Meja Regular ($guests Tamu)' : '$roomName ($guests Porsi)',
+              'jam': r['waktu']?.toString() ?? '18:00',
+              'type': jenis.toLowerCase() == 'regular' ? 'Regular' : 'Event',
+            };
+          }).toList()
+        : defaultReservations;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -840,7 +935,7 @@ class AdminDashboardPage extends StatelessWidget {
             ],
           ),
           const Divider(height: 20),
-          for (final r in recentReservations) ...[
+          for (final r in displayReservations) ...[
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -864,7 +959,7 @@ class AdminDashboardPage extends StatelessWidget {
               subtitle: Text('${r['id']} • ${r['detail']}'),
               trailing: Text(r['jam']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: kGreen)),
             ),
-            if (r != recentReservations.last) const Divider(height: 8),
+            if (r != displayReservations.last) const Divider(height: 8),
           ],
         ],
       ),
