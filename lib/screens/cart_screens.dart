@@ -179,15 +179,28 @@ class _CartTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 72,
+              height: 72,
               color: const Color(0xFFEFEFEF),
-              borderRadius: BorderRadius.circular(10),
+              child: (item.menu.photoUrl != null && item.menu.photoUrl!.isNotEmpty)
+                  ? Image.network(
+                      item.menu.photoUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.fastfood_outlined,
+                        color: Colors.grey.shade400,
+                        size: 30,
+                      ),
+                    )
+                  : Icon(
+                      Icons.fastfood_outlined,
+                      color: Colors.grey.shade400,
+                      size: 30,
+                    ),
             ),
-            child: Icon(Icons.fastfood_outlined,
-                color: Colors.grey.shade400, size: 30),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -311,24 +324,45 @@ class _CheckoutViewState extends State<CheckoutView> {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  bool _isOperatingHours(TimeOfDay t) {
+    final minutes = t.hour * 60 + t.minute;
+    return minutes >= (9 * 60) && minutes <= (22 * 60);
+  }
+
   bool _isTimeValid(TimeOfDay t) {
+    if (!_isOperatingHours(t)) return false;
     final now = DateTime.now();
     final pickup = DateTime(now.year, now.month, now.day, t.hour, t.minute);
     return !pickup.isBefore(now.add(const Duration(minutes: _minLeadMinutes)));
   }
 
   Future<void> _pickTime() async {
-    final soon = DateTime.now().add(const Duration(minutes: _minLeadMinutes));
+    final now = DateTime.now();
+    var defaultHour = now.hour;
+    var defaultMinute = now.minute + _minLeadMinutes;
+    if (defaultHour < 9) {
+      defaultHour = 9;
+      defaultMinute = 0;
+    } else if (defaultHour >= 22) {
+      defaultHour = 22;
+      defaultMinute = 0;
+    }
+
     final picked = await showTimePicker(
       context: context,
       initialTime:
-      _pickupTime ?? TimeOfDay(hour: soon.hour, minute: soon.minute),
+          _pickupTime ?? TimeOfDay(hour: defaultHour, minute: defaultMinute),
       builder: (ctx, child) => MediaQuery(
         data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
         child: child!,
       ),
     );
     if (picked == null || !mounted) return;
+
+    if (!_isOperatingHours(picked)) {
+      _toast('Waktu pengambilan hanya dapat dilakukan pada jam operasional (09.00 - 22.00 WIB)');
+      return;
+    }
 
     if (!_isTimeValid(picked)) {
       _toast('Waktu pengambilan minimal $_minLeadMinutes menit dari sekarang');
@@ -354,6 +388,13 @@ class _CheckoutViewState extends State<CheckoutView> {
       return;
     }
     if (!formOk) return;
+
+    if (!_isOperatingHours(_pickupTime!)) {
+      setState(() => _pickupTime = null);
+      _toast('Waktu pengambilan di luar jam operasional (09.00 - 22.00 WIB)');
+      return;
+    }
+
     if (!_isTimeValid(_pickupTime!)) {
       setState(() => _pickupTime = null);
       _toast('Waktu pengambilan sudah terlewat, pilih ulang');

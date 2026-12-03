@@ -118,6 +118,8 @@ class _PickupViewState extends State<PickupView> {
       final loadedMenus = rows.map((row) {
         final harga = (row['harga'] as num?)?.toInt() ?? 0;
 
+        final photo = row['foto']?.toString();
+
         final menu = MenuItemModel(
           name: row['nama_menu']?.toString() ?? '',
           price: rupiah(harga),
@@ -125,9 +127,8 @@ class _PickupViewState extends State<PickupView> {
           category: row['kategori_menu']?.toString() ?? 'Makanan',
           description: row['deskripsi']?.toString() ?? '',
           idMenu: (row['id_menu'] as num?)?.toInt(),
+          photoUrl: photo == null || photo.isEmpty ? null : photo,
         );
-
-        final photo = row['foto']?.toString();
 
         return _CatalogMenu(
           data: menu,

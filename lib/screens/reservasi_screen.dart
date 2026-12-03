@@ -714,11 +714,28 @@ class _ReservasiViewState extends State<ReservasiView> {
   Future<void> _pickEventTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: _eventTime ?? const TimeOfDay(hour: 19, minute: 0),
+      initialTime: _eventTime ?? const TimeOfDay(hour: 12, minute: 0),
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
     );
-    if (picked != null) {
-      setState(() => _eventTime = picked);
+    if (picked == null) return;
+
+    final minutes = picked.hour * 60 + picked.minute;
+    if (minutes < (9 * 60) || minutes > (22 * 60)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Restoran beroperasional pukul 09.00 - 22.00 WIB. Silakan pilih waktu di dalam jam operasional.'),
+          ),
+        );
+      return;
     }
+    setState(() => _eventTime = picked);
   }
 
   void _resetEventForm() {
@@ -989,18 +1006,23 @@ class _ReservasiViewState extends State<ReservasiView> {
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: _selectedTime ?? const TimeOfDay(hour: 19, minute: 0),
+      initialTime: _selectedTime ?? const TimeOfDay(hour: 12, minute: 0),
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
     );
     if (picked == null) return;
 
-    if (picked.hour >= RegularSlotStore.closeHour) {
+    final minutes = picked.hour * 60 + picked.minute;
+    if (minutes < (9 * 60) || minutes > (22 * 60)) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
             content: Text(
-                'Restoran tutup pukul 22.00. Pilih waktu sebelum jam tersebut.'),
+                'Restoran beroperasional pukul 09.00 - 22.00 WIB. Silakan pilih waktu di dalam jam operasional.'),
           ),
         );
       return;
