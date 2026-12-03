@@ -471,7 +471,7 @@ class _AdminShellState extends State<AdminShell> {
       case 1:
         return AdminMenuPage(key: ValueKey('menu-$_branch'), branch: _branch);
       case 2:
-        return const AdminPesananPage();
+        return AdminPesananPage(key: ValueKey('psn-$_branch'), branch: _branch);
       case 3:
         return AdminReservasiPage(key: ValueKey('rsv-$_branch'), branch: _branch);
       case 4:

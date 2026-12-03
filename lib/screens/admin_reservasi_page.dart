@@ -162,94 +162,9 @@ class AdminReservasiPage extends StatefulWidget {
 
 class _AdminReservasiPageState extends State<AdminReservasiPage> {
   // Data Sample Regular
-  final List<AdminReservasiRegular> _regularReservations = [
-    AdminReservasiRegular(
-      id: 'RSV-REG-001',
-      namaPelanggan: 'Budi Santoso',
-      noHp: '081234567890',
-      tanggal: '24 Mei 2024',
-      jam: '18:30',
-      jumlahTamu: 4,
-      areaMeja: AreaMeja.indoorNonSmoking,
-      nomorMeja: 'Meja A-04',
-      status: StatusRegular.menunggu,
-    ),
-    AdminReservasiRegular(
-      id: 'RSV-REG-002',
-      namaPelanggan: 'Siti Aminah',
-      noHp: '085712345678',
-      tanggal: '24 Mei 2024',
-      jam: '19:00',
-      jumlahTamu: 2,
-      areaMeja: AreaMeja.outdoor,
-      nomorMeja: 'Meja OUT-02',
-      status: StatusRegular.menunggu,
-    ),
-    AdminReservasiRegular(
-      id: 'RSV-REG-003',
-      namaPelanggan: 'Andi Wijaya',
-      noHp: '081398765432',
-      tanggal: '24 Mei 2024',
-      jam: '19:15',
-      jumlahTamu: 6,
-      areaMeja: AreaMeja.indoorSmoking,
-      nomorMeja: 'Meja SMK-01',
-      status: StatusRegular.ditempati,
-    ),
-    AdminReservasiRegular(
-      id: 'RSV-REG-004',
-      namaPelanggan: 'Dewi Lestari',
-      noHp: '082145678901',
-      tanggal: '25 Mei 2024',
-      jam: '12:30',
-      jumlahTamu: 5,
-      areaMeja: AreaMeja.indoorNonSmoking,
-      nomorMeja: 'Meja A-08',
-      status: StatusRegular.menunggu,
-    ),
-  ];
+  final List<AdminReservasiRegular> _regularReservations = [];
+  final List<AdminReservasiEvent> _eventReservations = [];
 
-  final List<AdminReservasiEvent> _eventReservations = [
-    AdminReservasiEvent(
-      id: 'RSV-EVT-001',
-      namaPemesan: 'PT Jaya Abadi (Bpk. Haryono)',
-      noHp: '081122334455',
-      tanggal: '28 Mei 2024',
-      jam: '18:00 - 21:00',
-      jenisAcara: 'Corporate Gathering',
-      ruangan: 'VIP Hall Room A',
-      paket: 'Paket Buffet Gold',
-      porsi: 50,
-      totalBill: 7500000,
-      statusBayar: StatusBayarEvent.dp50,
-    ),
-    AdminReservasiEvent(
-      id: 'RSV-EVT-002',
-      namaPemesan: 'Clarissa & Family',
-      noHp: '081987654321',
-      tanggal: '01 Jun 2024',
-      jam: '11:00 - 15:00',
-      jenisAcara: 'Ulang Tahun (Sweet 17)',
-      ruangan: 'Main Ballroom',
-      paket: 'Paket Party Deluxe',
-      porsi: 100,
-      totalBill: 15000000,
-      statusBayar: StatusBayarEvent.menungguDP,
-    ),
-    AdminReservasiEvent(
-      id: 'RSV-EVT-003',
-      namaPemesan: 'Komunitas Kuliner Surabaya',
-      noHp: '087766554433',
-      tanggal: '05 Jun 2024',
-      jam: '16:00 - 20:00',
-      jenisAcara: 'Arisan & Gala Dinner',
-      ruangan: 'Outdoor Garden Area',
-      paket: 'Paket Buffet Silver',
-      porsi: 40,
-      totalBill: 5000000,
-      statusBayar: StatusBayarEvent.lunas100,
-    ),
-  ];
 
   String _searchQuery = '';
   AreaMeja? _filterArea;
@@ -370,7 +285,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
         }
       }
 
-      if (rows.isNotEmpty) {
+      {
         final List<AdminReservasiRegular> fetchedRegular = [];
         final List<AdminReservasiEvent> fetchedEvent = [];
 
