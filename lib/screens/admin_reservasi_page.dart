@@ -40,7 +40,7 @@ extension StatusRegularX on StatusRegular {
       case StatusRegular.ditempati:
         return 'Ditempati';
       case StatusRegular.dibatalkan:
-        return 'Dibatalkan (H-15 Min)';
+        return 'Dibatalkan';
     }
   }
 
