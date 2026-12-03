@@ -97,10 +97,11 @@ class _AuthGateState extends State<AuthGate> {
               _currentUser = loggedInUser;
               _isLoggedIn = true;
               cartController.customerName = nama;
+              SupabaseService.activeUserId = (userData['id_user'] as num?)?.toInt();
             });
             // Sambungkan keranjang, checkout, dan riwayat pesanan ke database.
             pickupService.startSession(
-              idUser: (userData['id_user'] as num?)?.toInt(),
+              idUser: SupabaseService.activeUserId,
               name: nama,
             );
             return null; // sukses
@@ -134,6 +135,7 @@ class _AuthGateState extends State<AuthGate> {
 
   void _logout() {
     pickupService.endSession(); // bersihkan keranjang & riwayat akun ini
+    SupabaseService.activeUserId = null;
     setState(() {
       _isLoggedIn = false;
       _currentAdmin = null;

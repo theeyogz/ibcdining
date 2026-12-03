@@ -13,6 +13,9 @@ class SupabaseService {
   static bool _isInitialized = false;
   static bool get isInitialized => _isInitialized;
 
+  /// ID user yang sedang aktif login di sesi aplikasi saat ini
+  static int? activeUserId;
+
   /// Helper untuk merubah password plain text menjadi Hash SHA-256
   static String hashPassword(String password) {
     final bytes = utf8.encode(password);
@@ -700,18 +703,22 @@ class SupabaseService {
       final response = await query.order('id_reservasi', ascending: false);
       final List<dynamic> rows = response as List<dynamic>;
 
-      if (namaCabang != null && namaCabang.isNotEmpty) {
-        return rows
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((r) {
+      return rows
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .where((r) {
+            final st = (r['status_reservasi'] ?? '').toString().toLowerCase();
+            if (st.contains('selesai')) return false;
+
+            if (namaCabang != null && namaCabang.isNotEmpty) {
               final cMap = r['cabang'] as Map<String, dynamic>?;
               final cName = cMap?['nama_cabang']?.toString() ?? '';
-              return cName.isEmpty || cName.toLowerCase() == namaCabang.toLowerCase();
-            })
-            .toList();
-      }
-
-      return rows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+              if (cName.isNotEmpty && cName.toLowerCase() != namaCabang.toLowerCase()) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .toList();
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchAdminReservations: $e');
       return [];

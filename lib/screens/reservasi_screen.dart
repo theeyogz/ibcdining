@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../common.dart';
+import '../services/supabase_service.dart';
 
 class BranchOption {
   final int id;
@@ -317,6 +319,25 @@ class _ReservationDataService {
   }
 
   Future<int> _resolveUserId() async {
+    if (SupabaseService.activeUserId != null) {
+      return SupabaseService.activeUserId!;
+    }
+
+    if (cartController.customerName.isNotEmpty) {
+      try {
+        final row = await _db
+            .from('users')
+            .select('id_user')
+            .ilike('nama', cartController.customerName)
+            .maybeSingle();
+        final val = row?['id_user'];
+        if (val is num) {
+          SupabaseService.activeUserId = val.toInt();
+          return val.toInt();
+        }
+      } catch (_) {}
+    }
+
     try {
       final email = _db.auth.currentUser?.email;
       if (email != null && email.isNotEmpty) {
@@ -326,7 +347,10 @@ class _ReservationDataService {
             .eq('email', email)
             .maybeSingle();
         final val = byEmail?['id_user'];
-        if (val is num) return val.toInt();
+        if (val is num) {
+          SupabaseService.activeUserId = val.toInt();
+          return val.toInt();
+        }
       }
     } catch (_) {}
 
@@ -337,8 +361,8 @@ class _ReservationDataService {
           .order('id_user', ascending: true)
           .limit(1)
           .maybeSingle();
-      final val = firstUser?['id_user'];
-      if (val is num) return val.toInt();
+        final val = firstUser?['id_user'];
+        if (val is num) return val.toInt();
     } catch (_) {}
 
     return 1;
@@ -434,6 +458,7 @@ class _ReservationDataService {
     required int reservationId,
     required String paymentMethod,
     required int dpAmount,
+    required DateTime deadline,
   }) async {
     try {
       final ts = DateTime.now().millisecondsSinceEpoch.toString();
@@ -446,6 +471,7 @@ class _ReservationDataService {
         'jenis_pembayaran': paymentMethod,
         'kategori_tagihan': 'DP_50',
         'jumlah_pembayaran': dpAmount,
+        'batas_waktu_bayar': deadline.toUtc().toIso8601String(),
         'status_pembayaran': 'Pending',
       })
           .select('id_pembayaran')
@@ -455,6 +481,31 @@ class _ReservationDataService {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<void> cancelExpiredDpPayment({
+    required int reservationId,
+    int? paymentId,
+  }) async {
+    try {
+      if (paymentId != null) {
+        await _db
+            .from('pembayaran')
+            .update({'status_pembayaran': 'Gagal'})
+            .eq('id_pembayaran', paymentId);
+      } else {
+        await _db
+            .from('pembayaran')
+            .update({'status_pembayaran': 'Gagal'})
+            .eq('id_reservasi', reservationId)
+            .eq('kategori_tagihan', 'DP_50');
+      }
+
+      await _db
+          .from('reservasi')
+          .update({'status_reservasi': 'Dibatalkan'})
+          .eq('id_reservasi', reservationId);
+    } catch (_) {}
   }
 
   Future<void> markDpPaid({
@@ -737,12 +788,15 @@ class _ReservasiViewState extends State<ReservasiView> {
       totalEstimate: totalEstimate,
     );
 
+    final payDeadline = DateTime.now().add(const Duration(minutes: 15));
+
     int? paymentId;
     if (reservationId != null) {
       paymentId = await _dbService.insertDpPayment(
         reservationId: reservationId,
         paymentMethod: paymentMethod,
         dpAmount: dpAmount,
+        deadline: payDeadline,
       );
     }
 
@@ -871,6 +925,9 @@ class _ReservasiViewState extends State<ReservasiView> {
                                 portions: portions,
                                 totalEstimate: totalEstimate,
                                 dpAmount: dpAmount,
+                                reservationId: reservationId,
+                                paymentId: paymentId,
+                                payDeadline: payDeadline,
                               ),
                             ),
                           );
@@ -1858,6 +1915,9 @@ class _EventDpPaymentPage extends StatefulWidget {
   final int portions;
   final int totalEstimate;
   final int dpAmount;
+  final int? reservationId;
+  final int? paymentId;
+  final DateTime payDeadline;
 
   const _EventDpPaymentPage({
     required this.code,
@@ -1869,6 +1929,9 @@ class _EventDpPaymentPage extends StatefulWidget {
     required this.portions,
     required this.totalEstimate,
     required this.dpAmount,
+    this.reservationId,
+    this.paymentId,
+    required this.payDeadline,
   });
 
   @override
@@ -1884,6 +1947,9 @@ class _EventDpPaymentPageState extends State<_EventDpPaymentPage> {
 
   String _selectedBank = 'BCA Virtual Account';
   bool _isProcessing = false;
+  late Duration _timeLeft;
+  Timer? _timer;
+  bool _isExpired = false;
 
   final Map<String, String> _bankVaMap = const {
     'BCA Virtual Account': '88081 0812 3456 7890',
@@ -1891,12 +1957,217 @@ class _EventDpPaymentPageState extends State<_EventDpPaymentPage> {
     'BNI Virtual Account': '88100 0812 3456 7890',
   };
 
+  @override
+  void initState() {
+    super.initState();
+    _calcTimeLeft();
+    _startTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _calcTimeLeft() {
+    final diff = widget.payDeadline.difference(DateTime.now());
+    if (diff.isNegative) {
+      _timeLeft = Duration.zero;
+      _isExpired = true;
+    } else {
+      _timeLeft = diff;
+    }
+  }
+
+  void _startTimer() {
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      final diff = widget.payDeadline.difference(DateTime.now());
+      if (diff.isNegative || diff.inSeconds <= 0) {
+        t.cancel();
+        setState(() {
+          _timeLeft = Duration.zero;
+          _isExpired = true;
+        });
+        _handleExpire();
+      } else {
+        setState(() {
+          _timeLeft = diff;
+        });
+      }
+    });
+  }
+
+  Future<void> _handleExpire() async {
+    if (widget.reservationId != null) {
+      await _ReservationDataService().cancelExpiredDpPayment(
+        reservationId: widget.reservationId!,
+        paymentId: widget.paymentId,
+      );
+    }
+  }
+
+  String get _formattedTimer {
+    final m = _timeLeft.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = _timeLeft.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   Future<void> _handlePay() async {
+    if (_isExpired) return;
     setState(() => _isProcessing = true);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
     setState(() => _isProcessing = false);
     Navigator.pop(context, true);
+  }
+
+  Widget _buildTimerBanner() {
+    // QRIS: timer ditampilkan di bawah kode QR (sama seperti pembayaran pickup).
+    if (!_isExpired && widget.paymentMethod == 'QRIS') {
+      return const SizedBox.shrink();
+    }
+    if (_isExpired) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: Colors.red.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.red.shade200),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Colors.red, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Waktu Pembayaran DP Telah Habis. Transaksi & Reservasi Event ini Dibatalkan.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.red.shade700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE7ECE8),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.timer_outlined, color: primaryColor, size: 20),
+              SizedBox(width: 8),
+              Text(
+                'Sisa Waktu Pembayaran DP:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
+                ),
+              ),
+            ],
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: primaryColor,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              _formattedTimer,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQrisCard() {
+    return SectionCard(
+      title: 'Pembayaran ${widget.paymentMethod}',
+      child: Center(
+        child: Column(
+          children: [
+            Container(
+              width: 200,
+              height: 200,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                border: Border.all(color: kBorder),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: SizedBox(
+                width: 160,
+                height: 160,
+                child: CustomPaint(
+                  painter: _QrPatternPainter(
+                    seedData:
+                    '${widget.code}|${widget.paymentMethod}|${widget.dpAmount}',
+                    color: kGreen,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Kode: ${widget.code}',
+              style: const TextStyle(fontSize: 10, color: kMuted),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              rupiah(widget.dpAmount),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: kGreen,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Status pembayaran: Menunggu',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: kMuted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Bayar dalam',
+              style: TextStyle(fontSize: 11, color: kMuted),
+            ),
+            Text(
+              _formattedTimer,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: _isExpired ? Colors.red : kGreen,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildMethodSimulation() {
@@ -1931,13 +2202,35 @@ class _EventDpPaymentPageState extends State<_EventDpPaymentPage> {
                 color: textColor,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 12),
             Text(
               rupiah(widget.dpAmount),
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 20,
                 fontWeight: FontWeight.w700,
                 color: primaryColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Status pembayaran: Menunggu',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: mutedColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Bayar dalam',
+              style: TextStyle(fontSize: 11, color: mutedColor),
+            ),
+            Text(
+              _formattedTimer,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: _isExpired ? Colors.red : primaryColor,
               ),
             ),
           ],
@@ -2122,74 +2415,78 @@ class _EventDpPaymentPageState extends State<_EventDpPaymentPage> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: borderColor),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Tipe Pembayaran Terpilih',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: textColor,
+                _buildTimerBanner(),
+                if (widget.paymentMethod == 'QRIS')
+                  _buildQrisCard()
+                else
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Tipe Pembayaran Terpilih',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: textColor,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: activeTileBg,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: primaryColor, width: 1.2),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        widget.paymentMethod,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: textColor,
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: activeTileBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: primaryColor, width: 1.2),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          widget.paymentMethod,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: textColor,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        subtitleText,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: mutedColor,
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          subtitleText,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: mutedColor,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                const Icon(
-                                  Icons.check_circle,
-                                  color: primaryColor,
-                                  size: 22,
-                                ),
-                              ],
-                            ),
-                            _buildMethodSimulation(),
-                          ],
+                                  const Icon(
+                                    Icons.check_circle,
+                                    color: primaryColor,
+                                    size: 22,
+                                  ),
+                                ],
+                              ),
+                              _buildMethodSimulation(),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(16),

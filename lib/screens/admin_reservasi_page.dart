@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../common.dart';
 import '../services/supabase_service.dart';
@@ -285,18 +286,57 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     return DateTime.now().isAfter(deadline);
   }
 
+  Timer? _autoRefreshTimer;
+  DateTime _lastActionTime = DateTime(2000);
+
   @override
   void initState() {
     super.initState();
     _loadFromSupabase();
+    // Auto-refresh every 5 seconds, only updates state if database data changes
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _loadFromSupabase(silent: true);
+    });
   }
 
-  Future<void> _loadFromSupabase() async {
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadFromSupabase({bool silent = false}) async {
     if (!SupabaseService.isInitialized) return;
-    setState(() => _isLoading = true);
+    if (silent && DateTime.now().difference(_lastActionTime) < const Duration(seconds: 4)) {
+      return; // Hindari race condition saat admin baru saja melakukan aksi
+    }
+    if (!silent) setState(() => _isLoading = true);
 
     try {
       final rows = await SupabaseService.fetchAdminReservations(namaCabang: widget.branch);
+
+      // Jika silent (auto-refresh poll), cek apakah ada perubahan data di database
+      if (silent) {
+        final currentRegularSig = _regularReservations.map((r) => '${r.id}-${r.status}').toSet();
+        final currentEventSig = _eventReservations.map((e) => '${e.id}-${e.statusBayar}').toSet();
+
+        final fetchedRegularSig = rows
+            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() == 'regular')
+            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
+            .toSet();
+        final fetchedEventSig = rows
+            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() != 'regular')
+            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
+            .toSet();
+
+        if (currentRegularSig.length == fetchedRegularSig.length &&
+            currentRegularSig.containsAll(fetchedRegularSig) &&
+            currentEventSig.length == fetchedEventSig.length &&
+            currentEventSig.containsAll(fetchedEventSig)) {
+          return; // Tidak ada perubahan di database, abaikan polling!
+        }
+      }
+
       if (rows.isNotEmpty) {
         final List<AdminReservasiRegular> fetchedRegular = [];
         final List<AdminReservasiEvent> fetchedEvent = [];
@@ -353,10 +393,26 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             final statusStr = (r['status_reservasi'] ?? '').toString();
 
             StatusBayarEvent stBayar = StatusBayarEvent.menungguDP;
-            if (statusStr.contains('Lunas') || statusStr.contains('100%')) {
+            if (statusStr.contains('Batal') || statusStr.contains('batal')) {
+              stBayar = StatusBayarEvent.menungguDP;
+            } else if (statusStr.contains('Lunas') || statusStr.contains('100%')) {
               stBayar = StatusBayarEvent.lunas100;
             } else if (statusStr.contains('DP') || statusStr.contains('Aktif')) {
               stBayar = StatusBayarEvent.dp50;
+            } else {
+              final List payList = (r['pembayaran'] as List?) ?? const [];
+              if (payList.isNotEmpty) {
+                final payMap = Map<String, dynamic>.from(payList.first as Map);
+                final rawDeadline = payMap['batas_waktu_bayar']?.toString();
+                if (rawDeadline != null && rawDeadline.isNotEmpty) {
+                  final deadline = DateTime.tryParse(rawDeadline);
+                  if (deadline != null && DateTime.now().isAfter(deadline.toLocal())) {
+                    if (dbId != null) {
+                      SupabaseService.updateAdminReservationStatus(dbId, 'Dibatalkan');
+                    }
+                  }
+                }
+              }
             }
 
             fetchedEvent.add(AdminReservasiEvent(
@@ -386,12 +442,15 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     } catch (e) {
       debugPrint('[AdminReservasiPage] Error _loadFromSupabase: $e');
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (!silent && mounted) setState(() => _isLoading = false);
     }
   }
 
   List<AdminReservasiRegular> get _filteredRegular {
     return _regularReservations.where((r) {
+      // Exclude Selesai from active table view
+      if (r.status.label.toLowerCase().contains('selesai')) return false;
+
       final q = _searchQuery.toLowerCase();
       final cocokCari = q.isEmpty ||
           r.namaPelanggan.toLowerCase().contains(q) ||
@@ -424,6 +483,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   }
 
   Future<void> _konfirmasiDitempati(AdminReservasiRegular r) async {
+    _lastActionTime = DateTime.now();
     setState(() {
       r.status = StatusRegular.ditempati;
     });
@@ -443,6 +503,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   }
 
   Future<void> _konfirmasiSelesai(AdminReservasiRegular r) async {
+    _lastActionTime = DateTime.now();
     setState(() {
       _regularReservations.removeWhere((item) => item.id == r.id);
     });
@@ -944,7 +1005,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     ),
                     icon: const Icon(Icons.exit_to_app, size: 16),
-                    label: const Text('Selesai / Kosongkan'),
+                    label: const Text('Selesai & Kosongkan Meja'),
                     onPressed: () => _konfirmasiSelesai(r),
                   )
                 : Container(

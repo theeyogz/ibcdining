@@ -703,6 +703,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     iconColor: Colors.blue),
                 _stat('Reservasi Event', '$_reservasiEventCount Event', Icons.celebration,
                     iconColor: Colors.purple),
+                _stat('Reservasi Berlangsung', '${_reservasiRegularCount + _reservasiEventCount} Aktif', Icons.event_available,
+                    iconColor: Colors.indigo),
                 _stat('Total Menu', '${items.length} Menu', Icons.restaurant_menu),
                 _stat('Menu Tersedia', '$available Menu', Icons.check_circle_outline,
                     iconColor: Colors.teal),
