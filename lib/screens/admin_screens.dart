@@ -1,4 +1,3 @@
-import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'admin_pesanan_page.dart';
 import 'package:flutter/material.dart';
@@ -1125,23 +1124,11 @@ class _AdminPlaceholder extends StatelessWidget {
 
 // ==========================================
 // CASHFLOW (KHUSUS ADMIN PUSAT)
-// Data pendapatan harian per cabang.
-// SEMENTARA memakai data contoh. Nanti ganti isi revenueOf() dengan
-// total pesanan per cabang per hari dari database / cartController.orders.
+// Data pendapatan harian per cabang, diambil dari Supabase:
+//  - tabel `pembayaran` dengan status_pembayaran = 'Berhasil'
+//    (pickup dan reservasi, dikelompokkan per cabang dan tanggal)
+// Cabang yang belum punya transaksi otomatis tampil Rp 0.
 // ==========================================
-
-class CashflowStore {
-  int revenueOf(String branch, DateTime day) {
-    final d = DateTime(day.year, day.month, day.day);
-    final seed =
-        ibcBranches.indexOf(branch) * 100000 + d.year * 372 + d.month * 31 + d.day;
-    final r = Random(seed);
-    final base = d.weekday >= 6 ? 4500000 : 3000000;
-    return ((base + r.nextInt(2000000)) ~/ 1000) * 1000;
-  }
-}
-
-final CashflowStore cashflowStore = CashflowStore();
 
 String _rp(int v) {
   final s = v.abs().toString();
@@ -1162,6 +1149,8 @@ String _dateLabel(DateTime d) {
   return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}';
 }
 
+String _normBranch(String s) => s.trim().toLowerCase();
+
 class AdminCashflowPage extends StatefulWidget {
   const AdminCashflowPage({super.key});
 
@@ -1172,7 +1161,12 @@ class AdminCashflowPage extends StatefulWidget {
 class _AdminCashflowPageState extends State<AdminCashflowPage> {
   int _range = 7;
   bool _isLoading = false;
+  String? _error;
+
+  // nama cabang (dinormalisasi) -> { 'yyyy-MM-dd' -> total }
   Map<String, Map<String, int>> _reportData = {};
+  // nama cabang dari database yang tidak ada di ibcBranches
+  List<String> _extraBranches = [];
 
   @override
   void initState() {
@@ -1182,31 +1176,47 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
 
   Future<void> _loadReport() async {
     if (!SupabaseService.isInitialized) return;
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
 
     try {
       final data = await SupabaseService.fetchCashflowReport(rangeDays: _range);
+
+      final normalized = <String, Map<String, int>>{};
+      final knownNorm = ibcBranches.map(_normBranch).toSet();
+      final extras = <String>[];
+
+      data.forEach((name, perDay) {
+        final key = _normBranch(name);
+        final target = normalized.putIfAbsent(key, () => {});
+        perDay.forEach((tgl, v) => target[tgl] = (target[tgl] ?? 0) + v);
+        if (!knownNorm.contains(key) && !extras.contains(name)) {
+          extras.add(name);
+        }
+      });
+
       if (mounted) {
         setState(() {
-          _reportData = data;
+          _reportData = normalized;
+          _extraBranches = extras;
         });
       }
     } catch (e) {
       debugPrint('[AdminCashflowPage] Error: $e');
+      if (mounted) setState(() => _error = 'Gagal memuat cashflow: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
+  List<String> get _branches => [...ibcBranches, ..._extraBranches];
+
   int _getRevenue(String branch, DateTime day) {
-    final tglKey = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-    final branchMap = _reportData[branch];
-    int dbRev = 0;
-    if (branchMap != null && branchMap.containsKey(tglKey)) {
-      dbRev = branchMap[tglKey]!;
-    }
-    final baseRev = cashflowStore.revenueOf(branch, day);
-    return dbRev > 0 ? dbRev + baseRev : baseRev;
+    final tglKey =
+        '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    return _reportData[_normBranch(branch)]?[tglKey] ?? 0;
   }
 
   Widget _stat(String label, String value, IconData icon) {
@@ -1228,6 +1238,8 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
               children: [
                 Text(
                   value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
@@ -1252,38 +1264,65 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
         DateTime(today.year, today.month, today.day - i),
     ];
 
+    final branches = _branches;
+
     final branchTotals = <String, int>{
-      for (final b in ibcBranches)
+      for (final b in branches)
         b: dates.fold<int>(0, (sum, d) => sum + _getRevenue(b, d)),
     };
     final grandTotal = branchTotals.values.fold<int>(0, (a, b) => a + b);
-    final todayTotal = ibcBranches.fold<int>(
-        0, (sum, b) => sum + _getRevenue(b, dates.first));
-    final topBranch = branchTotals.entries
-        .reduce((a, b) => a.value >= b.value ? a : b);
+    final todayTotal =
+    branches.fold<int>(0, (sum, b) => sum + _getRevenue(b, dates.first));
+    final topBranch =
+    branchTotals.entries.reduce((a, b) => a.value >= b.value ? a : b);
     final maxBranch = topBranch.value == 0 ? 1 : topBranch.value;
 
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        const Text(
-          'Cashflow',
-          style: TextStyle(
-            fontSize: 28,
-            fontFamily: 'Times New Roman',
-            color: kGreen,
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Pendapatan harian seluruh cabang (Tersambung ke Supabase)',
-          style: TextStyle(fontSize: 13, color: kMuted),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cashflow',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontFamily: 'Times New Roman',
+                      color: kGreen,
+                    ),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Pendapatan harian seluruh cabang (dari pembayaran pelanggan yang berhasil)',
+                    style: TextStyle(fontSize: 13, color: kMuted),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Muat ulang',
+              onPressed: _isLoading ? null : _loadReport,
+              icon: const Icon(Icons.refresh, color: kGreen),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         if (_isLoading)
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
             child: LinearProgressIndicator(color: kGreen),
+          ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              _error!,
+              style: const TextStyle(color: Colors.red, fontSize: 12),
+            ),
           ),
         Wrap(
           spacing: 8,
@@ -1310,7 +1349,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                 Icons.account_balance_wallet_outlined),
             _stat('Rata-rata per hari', _rp(grandTotal ~/ _range),
                 Icons.trending_up),
-            _stat('Cabang tertinggi', topBranch.key, Icons.emoji_events_outlined),
+            _stat(
+                'Cabang tertinggi',
+                grandTotal == 0 ? '-' : topBranch.key,
+                Icons.emoji_events_outlined),
           ],
         ),
         const SizedBox(height: 24),
@@ -1380,7 +1422,7 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
               dataRowMaxHeight: 44,
               columns: [
                 const DataColumn(label: Text('Tanggal')),
-                for (final b in ibcBranches)
+                for (final b in branches)
                   DataColumn(
                     numeric: true,
                     label: SizedBox(
@@ -1394,10 +1436,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                 for (final d in dates)
                   DataRow(cells: [
                     DataCell(Text(_dateLabel(d))),
-                    for (final b in ibcBranches)
+                    for (final b in branches)
                       DataCell(Text(_rp(_getRevenue(b, d)))),
                     DataCell(Text(
-                      _rp(ibcBranches.fold<int>(
+                      _rp(branches.fold<int>(
                           0, (s, b) => s + _getRevenue(b, d))),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     )),
