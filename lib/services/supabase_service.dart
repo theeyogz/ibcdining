@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -488,6 +489,7 @@ class SupabaseService {
 
   // MANAJEMEN MENU
 
+  /// Mengambil menu umum dan menu khusus cabang.
   static Future<List<Map<String, dynamic>>> fetchMenus({
     int? idCabang,
     bool tersediaOnly = false,
@@ -499,8 +501,11 @@ class SupabaseService {
     try {
       var query = client.from('menu').select();
 
+      // Jika cabang dipilih, ambil menu umum + menu cabang tersebut.
       if (idCabang != null) {
-        query = query.eq('id_cabang', idCabang);
+        query = query.or(
+          'id_cabang.eq.$idCabang,tipe_menu.eq.umum',
+        );
       }
 
       if (tersediaOnly) {
@@ -516,8 +521,9 @@ class SupabaseService {
     }
   }
 
+  /// Menambahkan menu umum atau menu khusus cabang.
   static Future<Map<String, dynamic>> insertMenu({
-    required int idCabang,
+    required int? idCabang,
     required String namaMenu,
     required String kategori,
     required int harga,
@@ -525,16 +531,30 @@ class SupabaseService {
     String? photo,
     int stok = 0,
     String status = 'Tersedia',
+    String tipeMenu = 'cabang',
   }) async {
     if (!isInitialized) {
       throw Exception('Supabase belum dikonfigurasi.');
     }
 
     try {
+      if (tipeMenu != 'umum' && tipeMenu != 'cabang') {
+        throw Exception('Jenis menu tidak valid.');
+      }
+
+      if (tipeMenu == 'cabang' && idCabang == null) {
+        throw Exception('ID cabang wajib diisi untuk menu cabang.');
+      }
+
+      if (tipeMenu == 'umum' && idCabang != null) {
+        throw Exception('Menu umum tidak boleh memiliki ID cabang.');
+      }
+
       final row = await client
           .from('menu')
           .insert({
         'id_cabang': idCabang,
+        'tipe_menu': tipeMenu,
         'nama_menu': namaMenu,
         'kategori_menu': kategori,
         'deskripsi': deskripsi,
@@ -553,6 +573,7 @@ class SupabaseService {
     }
   }
 
+  /// Mengubah data menu.
   static Future<Map<String, dynamic>> updateMenu({
     required int idMenu,
     String? namaMenu,
@@ -592,6 +613,7 @@ class SupabaseService {
     }
   }
 
+  /// Menghapus menu.
   static Future<void> deleteMenu(int idMenu) async {
     if (!isInitialized) {
       throw Exception('Supabase belum dikonfigurasi.');
@@ -658,7 +680,7 @@ class SupabaseService {
     }
   }
 
-  /// Update status pesanan pickup di database Supabase (misal: 'Pesanan disiapkan', 'Pesanan siap diambil', 'Selesai', 'Dibatalkan')
+  /// Update status pesanan pickup di database Supabase
   static Future<void> updatePickupOrderStatus({
     required int idPickup,
     required String newStatus,
@@ -676,9 +698,7 @@ class SupabaseService {
     }
   }
 
-  // ==========================================
   // MANAJEMEN RESERVASI & DASHBOARD STATS ADMIN
-  // ==========================================
 
   static Future<List<Map<String, dynamic>>> fetchAdminReservations({
     int? idCabang,
@@ -717,8 +737,7 @@ class SupabaseService {
           }
         }
         return true;
-      })
-          .toList();
+      }).toList();
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchAdminReservations: $e');
       return [];
@@ -864,9 +883,6 @@ class SupabaseService {
   }
 
   /// Laporan cashflow per cabang per hari.
-  /// Dihitung dari tabel `pembayaran` dengan status 'Berhasil' saja
-  /// (pickup memakai tanggal pickup, reservasi memakai tanggal reservasi).
-  /// Hasil: { namaCabang: { 'yyyy-MM-dd': total } }
   static Future<Map<String, Map<String, int>>> fetchCashflowReport({
     int rangeDays = 7,
   }) async {
@@ -897,7 +913,6 @@ class SupabaseService {
       for (final row in rows) {
         final amount = ((row['jumlah_pembayaran'] as num?) ?? 0).toInt();
 
-        // Pembayaran pickup ATAU reservasi (salah satu terisi)
         final pickup = row['pickup'] as Map<String, dynamic>?;
         final rsv = row['reservasi'] as Map<String, dynamic>?;
 
@@ -924,7 +939,7 @@ class SupabaseService {
       }
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchCashflowReport: $e');
-      rethrow; // supaya halaman Cashflow bisa menampilkan pesan error
+      rethrow;
     }
 
     return result;

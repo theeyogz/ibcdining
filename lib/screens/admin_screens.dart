@@ -11,17 +11,16 @@ import '../common.dart';
 import '../services/supabase_service.dart';
 
 // ==========================================
-// AKUN ADMIN (SEMENTARA)
-// Nanti diganti pengecekan role ke database (tabel Users, kolom role).
+// AKUN ADMIN
 // ==========================================
 
 enum AdminRole { pusat, cabang }
 
 class AdminAccount {
-  final String email; // tulis dengan huruf kecil
+  final String email;
   final String password;
   final AdminRole role;
-  final String? branch; // hanya diisi untuk admin cabang
+  final String? branch;
 
   const AdminAccount({
     required this.email,
@@ -33,7 +32,6 @@ class AdminAccount {
   bool get isPusat => role == AdminRole.pusat;
 }
 
-// Nama cabang harus sama persis dengan yang ada di ibcBranches (common.dart).
 const List<AdminAccount> adminAccounts = [
   AdminAccount(
     email: 'adminibcdining@gmail.com',
@@ -56,9 +54,11 @@ const List<AdminAccount> adminAccounts = [
 
 AdminAccount? findAdminAccount(String email, String password) {
   final e = email.trim().toLowerCase();
+
   for (final a in adminAccounts) {
     if (a.email == e && a.password == password) return a;
   }
+
   return null;
 }
 
@@ -67,8 +67,11 @@ AdminAccount? findAdminAccount(String email, String password) {
 // ==========================================
 
 class AdminMenuItem {
-  final int id; // id_menu dari database
+  final int id;
   final String branch;
+  final int? idCabang;
+  final String tipeMenu;
+
   String name;
   String category;
   int price;
@@ -79,6 +82,8 @@ class AdminMenuItem {
   AdminMenuItem({
     required this.id,
     required this.branch,
+    required this.idCabang,
+    required this.tipeMenu,
     required this.name,
     required this.category,
     required this.price,
@@ -86,6 +91,8 @@ class AdminMenuItem {
     required this.available,
     this.photoUrl,
   });
+
+  bool get isMenuUmum => tipeMenu == 'umum';
 }
 
 class AdminMenuStore extends ChangeNotifier {
@@ -94,49 +101,64 @@ class AdminMenuStore extends ChangeNotifier {
   final Set<String> _loadingBranches = {};
   final Map<String, String> _errors = {};
 
-  // REVISI: sekarang nullable (null = cabang belum terdaftar di database)
-  Future<int?> branchIdOf(String branch) =>
-      SupabaseService.resolveBranchId(branch);
+  Future<int?> branchIdOf(String branch) {
+    return SupabaseService.resolveBranchId(branch);
+  }
 
   bool isLoading(String branch) => _loadingBranches.contains(branch);
+
   String? errorOf(String branch) => _errors[branch];
+
   bool isLoaded(String branch) => _loadedBranches.contains(branch);
 
-  List<AdminMenuItem> itemsOf(String branch) =>
-      _items.where((e) => e.branch == branch).toList();
+  List<AdminMenuItem> itemsOf(String branch) {
+    return _items.where((e) => e.branch == branch).toList();
+  }
 
-  Future<void> loadBranch(String branch, {bool forceRefresh = false}) async {
+  // ==========================================
+  // MEMUAT MENU UMUM + MENU CABANG
+  // ==========================================
+
+  Future<void> loadBranch(
+      String branch, {
+        bool forceRefresh = false,
+      }) async {
     if (_loadingBranches.contains(branch)) return;
+
     if (_loadedBranches.contains(branch) && !forceRefresh) return;
-
-    final idCabang = await SupabaseService.resolveBranchId(branch);
-
-    // REVISI: jangan lanjut kalau cabang tidak ditemukan
-    if (idCabang == null) {
-      _errors[branch] = 'Cabang belum terdaftar di database.';
-      notifyListeners();
-      return;
-    }
 
     _loadingBranches.add(branch);
     _errors.remove(branch);
     notifyListeners();
 
     try {
-      final rows = await SupabaseService.fetchMenus(idCabang: idCabang);
+      final idCabang = await SupabaseService.resolveBranchId(branch);
+
+      if (idCabang == null) {
+        throw Exception('Cabang belum terdaftar di database.');
+      }
+
+      final rows = await SupabaseService.fetchMenus(
+        idCabang: idCabang,
+      );
+
       _items.removeWhere((e) => e.branch == branch);
 
       for (final row in rows) {
-        _items.add(AdminMenuItem(
-          id: (row['id_menu'] as num).toInt(),
-          branch: branch,
-          name: row['nama_menu']?.toString() ?? '',
-          category: row['kategori_menu']?.toString() ?? 'Makanan',
-          price: (row['harga'] as num?)?.toInt() ?? 0,
-          description: row['deskripsi']?.toString() ?? '',
-          available: row['status']?.toString() == 'Tersedia',
-          photoUrl: row['foto']?.toString(),
-        ));
+        _items.add(
+          AdminMenuItem(
+            id: (row['id_menu'] as num).toInt(),
+            branch: branch,
+            idCabang: (row['id_cabang'] as num?)?.toInt(),
+            tipeMenu: row['tipe_menu']?.toString() ?? 'cabang',
+            name: row['nama_menu']?.toString() ?? '',
+            category: row['kategori_menu']?.toString() ?? 'Makanan',
+            price: (row['harga'] as num?)?.toInt() ?? 0,
+            description: row['deskripsi']?.toString() ?? '',
+            available: row['status']?.toString() == 'Tersedia',
+            photoUrl: row['foto']?.toString(),
+          ),
+        );
       }
 
       _loadedBranches.add(branch);
@@ -148,8 +170,13 @@ class AdminMenuStore extends ChangeNotifier {
     }
   }
 
+  // ==========================================
+  // TAMBAH MENU
+  // ==========================================
+
   Future<void> add({
     required String branch,
+    required bool isPusat,
     required String name,
     required String category,
     required int price,
@@ -157,13 +184,19 @@ class AdminMenuStore extends ChangeNotifier {
     required bool available,
     String? photoUrl,
   }) async {
-    final idCabang = await SupabaseService.resolveBranchId(branch);
-    if (idCabang == null) {
+    final idCabang = isPusat
+        ? null
+        : await SupabaseService.resolveBranchId(branch);
+
+    if (!isPusat && idCabang == null) {
       throw Exception('Cabang ini belum terdaftar di database.');
     }
 
+    final tipeMenu = isPusat ? 'umum' : 'cabang';
+
     final row = await SupabaseService.insertMenu(
       idCabang: idCabang,
+      tipeMenu: tipeMenu,
       namaMenu: name,
       kategori: category,
       harga: price,
@@ -172,21 +205,62 @@ class AdminMenuStore extends ChangeNotifier {
       status: available ? 'Tersedia' : 'Disembunyikan',
     );
 
-    _items.add(AdminMenuItem(
-      id: (row['id_menu'] as num).toInt(),
-      branch: branch,
-      name: name,
-      category: category,
-      price: price,
-      description: description,
-      available: available,
-      photoUrl: row['foto']?.toString() ?? photoUrl,
-    ));
+    final idMenu = (row['id_menu'] as num).toInt();
+    final savedPhoto = row['foto']?.toString() ?? photoUrl;
+
+    if (isPusat) {
+      // Menu umum langsung dimasukkan ke seluruh cabang
+      // yang sudah pernah dimuat.
+      final branches = <String>{..._loadedBranches, branch};
+
+      for (final branchName in branches) {
+        _items.removeWhere(
+              (e) => e.id == idMenu && e.branch == branchName,
+        );
+
+        _items.add(
+          AdminMenuItem(
+            id: idMenu,
+            branch: branchName,
+            idCabang: null,
+            tipeMenu: 'umum',
+            name: name,
+            category: category,
+            price: price,
+            description: description,
+            available: available,
+            photoUrl: savedPhoto,
+          ),
+        );
+      }
+    } else {
+      _items.add(
+        AdminMenuItem(
+          id: idMenu,
+          branch: branch,
+          idCabang: idCabang,
+          tipeMenu: 'cabang',
+          name: name,
+          category: category,
+          price: price,
+          description: description,
+          available: available,
+          photoUrl: savedPhoto,
+        ),
+      );
+    }
+
     notifyListeners();
   }
 
+  // ==========================================
+  // EDIT MENU
+  // ==========================================
+
   Future<void> update(
       AdminMenuItem item, {
+        required String branch,
+        required bool isPusat,
         required String name,
         required String category,
         required int price,
@@ -194,6 +268,18 @@ class AdminMenuStore extends ChangeNotifier {
         required bool available,
         String? photoUrl,
       }) async {
+    if (isPusat && item.tipeMenu != 'umum') {
+      throw Exception('Admin Pusat hanya dapat mengubah Menu Umum.');
+    }
+
+    if (!isPusat) {
+      final idCabang = await SupabaseService.resolveBranchId(branch);
+
+      if (item.tipeMenu != 'cabang' || item.idCabang != idCabang) {
+        throw Exception('Anda tidak memiliki akses mengubah menu ini.');
+      }
+    }
+
     final row = await SupabaseService.updateMenu(
       idMenu: item.id,
       namaMenu: name,
@@ -204,18 +290,45 @@ class AdminMenuStore extends ChangeNotifier {
       status: available ? 'Tersedia' : 'Disembunyikan',
     );
 
-    item.name = name;
-    item.category = category;
-    item.price = price;
-    item.description = description;
-    item.available = available;
-    item.photoUrl = row['foto']?.toString() ?? item.photoUrl;
+    // Jika menu umum, perbarui semua salinannya di daftar cabang.
+    for (final menu in _items.where((e) => e.id == item.id)) {
+      menu.name = name;
+      menu.category = category;
+      menu.price = price;
+      menu.description = description;
+      menu.available = available;
+      menu.photoUrl = row['foto']?.toString() ?? menu.photoUrl;
+    }
+
     notifyListeners();
   }
 
-  Future<void> remove(AdminMenuItem item) async {
+  // ==========================================
+  // HAPUS MENU
+  // ==========================================
+
+  Future<void> remove(
+      AdminMenuItem item, {
+        required String branch,
+        required bool isPusat,
+      }) async {
+    if (isPusat && item.tipeMenu != 'umum') {
+      throw Exception('Admin Pusat hanya dapat menghapus Menu Umum.');
+    }
+
+    if (!isPusat) {
+      final idCabang = await SupabaseService.resolveBranchId(branch);
+
+      if (item.tipeMenu != 'cabang' || item.idCabang != idCabang) {
+        throw Exception('Anda tidak memiliki akses menghapus menu ini.');
+      }
+    }
+
     await SupabaseService.deleteMenu(item.id);
-    _items.remove(item);
+
+    // Hapus semua salinan menu dengan ID yang sama.
+    _items.removeWhere((e) => e.id == item.id);
+
     notifyListeners();
   }
 }
@@ -230,14 +343,17 @@ class AdminShell extends StatefulWidget {
   final AdminAccount account;
   final VoidCallback onLogout;
 
-  const AdminShell({super.key, required this.account, required this.onLogout});
+  const AdminShell({
+    super.key,
+    required this.account,
+    required this.onLogout,
+  });
 
   @override
   State<AdminShell> createState() => _AdminShellState();
 }
 
 class _AdminShellState extends State<AdminShell> {
-  // Menu Cashflow hanya muncul untuk admin pusat.
   List<(String, IconData)> get _menus => [
     ('Dashboard', Icons.dashboard_outlined),
     ('Menu', Icons.restaurant_menu),
@@ -245,7 +361,8 @@ class _AdminShellState extends State<AdminShell> {
     ('Reservasi', Icons.event_note_outlined),
     ('Artikel & Promo', Icons.campaign_outlined),
     ('Pelanggan', Icons.people_outline),
-    if (widget.account.isPusat) ('Cashflow', Icons.payments_outlined),
+    if (widget.account.isPusat)
+      ('Cashflow', Icons.payments_outlined),
   ];
 
   int _index = 0;
@@ -254,13 +371,12 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
-    // Admin cabang terkunci di cabangnya. Admin pusat mulai dari cabang pertama.
     _branch = widget.account.branch ?? ibcBranches.first;
   }
 
   void _select(int i, bool wide) {
     setState(() => _index = i);
-    if (!wide) Navigator.of(context).pop(); // tutup drawer
+    if (!wide) Navigator.of(context).pop();
   }
 
   void _confirmLogout() {
@@ -308,7 +424,10 @@ class _AdminShellState extends State<AdminShell> {
             const SizedBox(height: 12),
             for (int i = 0; i < _menus.length; i++)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 3,
+                ),
                 child: Material(
                   color: _index == i ? kGreen : Colors.transparent,
                   borderRadius: BorderRadius.circular(6),
@@ -317,7 +436,9 @@ class _AdminShellState extends State<AdminShell> {
                     onTap: () => _select(i, wide),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 11),
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
                       child: Row(
                         children: [
                           Icon(
@@ -330,8 +451,7 @@ class _AdminShellState extends State<AdminShell> {
                             _menus[i].$1,
                             style: TextStyle(
                               fontSize: 13,
-                              color:
-                              _index == i ? Colors.white : kGreen,
+                              color: _index == i ? Colors.white : kGreen,
                             ),
                           ),
                         ],
@@ -401,7 +521,11 @@ class _AdminShellState extends State<AdminShell> {
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: kBorder),
               ),
-              child: const Icon(Icons.person_outline, color: kGreen, size: 20),
+              child: const Icon(
+                Icons.person_outline,
+                color: kGreen,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -419,7 +543,9 @@ class _AdminShellState extends State<AdminShell> {
                     ),
                   ),
                   Text(
-                    widget.account.isPusat ? 'Memantau semua cabang' : _branch,
+                    widget.account.isPusat
+                        ? 'Memantau semua cabang'
+                        : _branch,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, color: kMuted),
@@ -427,9 +553,8 @@ class _AdminShellState extends State<AdminShell> {
                 ],
               ),
             ),
-            // Dropdown cabang hanya untuk admin pusat, dan disembunyikan
-            // di halaman Cashflow karena halaman itu menampilkan semua cabang.
-            if (widget.account.isPusat && _menus[_index].$1 != 'Cashflow')
+            if (widget.account.isPusat &&
+                _menus[_index].$1 != 'Cashflow')
               SizedBox(
                 width: wide ? 300 : 170,
                 child: Container(
@@ -444,12 +569,20 @@ class _AdminShellState extends State<AdminShell> {
                     child: DropdownButton<String>(
                       isExpanded: true,
                       value: _branch,
-                      style: const TextStyle(fontSize: 12, color: kGreen),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: kGreen,
+                      ),
                       items: ibcBranches
-                          .map((b) => DropdownMenuItem(
-                        value: b,
-                        child: Text(b, overflow: TextOverflow.ellipsis),
-                      ))
+                          .map(
+                            (b) => DropdownMenuItem(
+                          value: b,
+                          child: Text(
+                            b,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
                           .toList(),
                       onChanged: (v) {
                         if (v != null) setState(() => _branch = v);
@@ -467,13 +600,26 @@ class _AdminShellState extends State<AdminShell> {
   Widget _page() {
     switch (_index) {
       case 0:
-        return AdminDashboardPage(key: ValueKey('dash-$_branch'), branch: _branch);
+        return AdminDashboardPage(
+          key: ValueKey('dash-$_branch'),
+          branch: _branch,
+        );
       case 1:
-        return AdminMenuPage(key: ValueKey('menu-$_branch'), branch: _branch);
+        return AdminMenuPage(
+          key: ValueKey('menu-$_branch'),
+          branch: _branch,
+          isPusat: widget.account.isPusat,
+        );
       case 2:
-        return AdminPesananPage(key: ValueKey('psn-$_branch'), branch: _branch);
+        return AdminPesananPage(
+          key: ValueKey('psn-$_branch'),
+          branch: _branch,
+        );
       case 3:
-        return AdminReservasiPage(key: ValueKey('rsv-$_branch'), branch: _branch);
+        return AdminReservasiPage(
+          key: ValueKey('rsv-$_branch'),
+          branch: _branch,
+        );
       case 4:
         return const AdminArtikelPage();
       case 5:
@@ -525,14 +671,16 @@ class _AdminShellState extends State<AdminShell> {
 class AdminDashboardPage extends StatefulWidget {
   final String branch;
 
-  const AdminDashboardPage({super.key, required this.branch});
+  const AdminDashboardPage({
+    super.key,
+    required this.branch,
+  });
 
   @override
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
 }
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
-  // REVISI: angka awal 0 (bukan data dummy)
   int _omsetHariIni = 0;
   int _pesananPickupCount = 0;
   int _reservasiRegularCount = 0;
@@ -557,13 +705,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     }
   }
 
-  // REVISI: reset data kalau cabang tidak ditemukan, dan selalu assign hasil
   Future<void> _loadStats() async {
     if (!SupabaseService.isInitialized) return;
+
     setState(() => _isLoading = true);
 
     try {
-      adminMenuStore.loadBranch(widget.branch); // supaya Total Menu ikut ter-load
+      adminMenuStore.loadBranch(widget.branch);
 
       final branchId = await adminMenuStore.branchIdOf(widget.branch);
 
@@ -584,26 +732,34 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       }
 
       final stats = await SupabaseService.fetchAdminDashboardStats(
-          branch: widget.branch, idCabang: branchId);
+        branch: widget.branch,
+        idCabang: branchId,
+      );
+
       final capData =
       await SupabaseService.fetchAreaAndRoomCapacityStatus(branchId);
 
       if (mounted) {
         setState(() {
           _omsetHariIni = stats['omsetHariIni'] as int? ?? 0;
-          _pesananPickupCount = stats['pesananPickupCount'] as int? ?? 0;
+          _pesananPickupCount =
+              stats['pesananPickupCount'] as int? ?? 0;
           _reservasiRegularCount =
               stats['reservasiRegularCount'] as int? ?? 0;
-          _reservasiEventCount = stats['reservasiEventCount'] as int? ?? 0;
+          _reservasiEventCount =
+              stats['reservasiEventCount'] as int? ?? 0;
 
           _recentOrders = (stats['recentOrders'] as List?)
               ?.cast<Map<String, dynamic>>() ??
               [];
+
           _recentReservations = (stats['recentReservations'] as List?)
               ?.cast<Map<String, dynamic>>() ??
               [];
 
-          _areaCapacityData = capData['areas'] as Map<String, dynamic>? ?? {};
+          _areaCapacityData =
+              capData['areas'] as Map<String, dynamic>? ?? {};
+
           _activeEvents = capData['events'] as List<dynamic>? ?? [];
         });
       }
@@ -614,7 +770,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     }
   }
 
-  Widget _stat(String label, String value, IconData icon, {Color? iconColor}) {
+  Widget _stat(
+      String label,
+      String value,
+      IconData icon, {
+        Color? iconColor,
+      }) {
     return Container(
       width: 220,
       padding: const EdgeInsets.all(16),
@@ -631,7 +792,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               color: (iconColor ?? kGreen).withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: iconColor ?? kGreen, size: 24),
+            child: Icon(
+              icon,
+              color: iconColor ?? kGreen,
+              size: 24,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -648,10 +813,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     color: kGreen,
                   ),
                 ),
-                Text(label,
-                    style: const TextStyle(fontSize: 12, color: kMuted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 12, color: kMuted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
           ),
@@ -672,7 +839,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            // Header
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -690,17 +856,27 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     const SizedBox(height: 4),
                     Text(
                       'Ringkasan data real-time untuk ${widget.branch}',
-                      style: const TextStyle(fontSize: 13, color: kMuted),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: kMuted,
+                      ),
                     ),
                   ],
                 ),
                 Chip(
-                  avatar: const Icon(Icons.storefront, size: 16, color: kGreen),
-                  label: Text(widget.branch,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: kGreen)),
+                  avatar: const Icon(
+                    Icons.storefront,
+                    size: 16,
+                    color: kGreen,
+                  ),
+                  label: Text(
+                    widget.branch,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: kGreen,
+                    ),
+                  ),
                   backgroundColor: Colors.white,
                   side: const BorderSide(color: kBorder),
                 ),
@@ -712,30 +888,54 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 padding: EdgeInsets.only(bottom: 12),
                 child: LinearProgressIndicator(color: kGreen),
               ),
-
-            // Stat Cards Grid
             Wrap(
               spacing: 16,
               runSpacing: 16,
               children: [
-                _stat('Omset Hari Ini', rupiah(_omsetHariIni), Icons.payments_outlined,
-                    iconColor: Colors.green),
-                _stat('Pesanan Pickup', '$_pesananPickupCount Pesanan', Icons.receipt_long_outlined,
-                    iconColor: Colors.orange),
-                _stat('Reservasi Regular', '$_reservasiRegularCount Reservasi', Icons.event_seat_outlined,
-                    iconColor: Colors.blue),
-                _stat('Reservasi Event', '$_reservasiEventCount Event', Icons.celebration,
-                    iconColor: Colors.purple),
-                _stat('Reservasi Berlangsung', '${_reservasiRegularCount + _reservasiEventCount} Aktif', Icons.event_available,
-                    iconColor: Colors.indigo),
-                _stat('Total Menu', '${items.length} Menu', Icons.restaurant_menu),
-                _stat('Menu Tersedia', '$available Menu', Icons.check_circle_outline,
-                    iconColor: Colors.teal),
+                _stat(
+                  'Omset Hari Ini',
+                  rupiah(_omsetHariIni),
+                  Icons.payments_outlined,
+                  iconColor: Colors.green,
+                ),
+                _stat(
+                  'Pesanan Pickup',
+                  '$_pesananPickupCount Pesanan',
+                  Icons.receipt_long_outlined,
+                  iconColor: Colors.orange,
+                ),
+                _stat(
+                  'Reservasi Regular',
+                  '$_reservasiRegularCount Reservasi',
+                  Icons.event_seat_outlined,
+                  iconColor: Colors.blue,
+                ),
+                _stat(
+                  'Reservasi Event',
+                  '$_reservasiEventCount Event',
+                  Icons.celebration,
+                  iconColor: Colors.purple,
+                ),
+                _stat(
+                  'Reservasi Berlangsung',
+                  '${_reservasiRegularCount + _reservasiEventCount} Aktif',
+                  Icons.event_available,
+                  iconColor: Colors.indigo,
+                ),
+                _stat(
+                  'Total Menu',
+                  '${items.length} Menu',
+                  Icons.restaurant_menu,
+                ),
+                _stat(
+                  'Menu Tersedia',
+                  '$available Menu',
+                  Icons.check_circle_outline,
+                  iconColor: Colors.teal,
+                ),
               ],
             ),
             const SizedBox(height: 24),
-
-            // Section: Status Meja & Area
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -748,7 +948,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.table_restaurant, color: kGreen, size: 20),
+                      Icon(
+                        Icons.table_restaurant,
+                        color: kGreen,
+                        size: 20,
+                      ),
                       SizedBox(width: 8),
                       Text(
                         'Status Kapasitas Area & Ruangan',
@@ -770,8 +974,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               ),
             ),
             const SizedBox(height: 24),
-
-            // Section: Recent Orders & Recent Reservations
             if (isWide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -799,7 +1001,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       'Outdoor Garden': {'total': 30, 'terisi': 2},
     };
 
-    final areasToUse = _areaCapacityData.isNotEmpty ? _areaCapacityData : defaultAreas;
+    final areasToUse =
+    _areaCapacityData.isNotEmpty ? _areaCapacityData : defaultAreas;
+
     final List<Widget> tiles = [];
 
     areasToUse.forEach((areaName, val) {
@@ -814,37 +1018,48 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         _ => Icons.ac_unit,
       };
 
-      tiles.add(_areaStatusTile(
-        areaName,
-        '$tersedia Tersedia',
-        '$terisi Terisi',
-        icon,
-      ));
+      tiles.add(
+        _areaStatusTile(
+          areaName,
+          '$tersedia Tersedia',
+          '$terisi Terisi',
+          icon,
+        ),
+      );
     });
 
     if (_activeEvents.isEmpty) {
-      tiles.add(_areaStatusTile(
-        'VIP Hall Room A',
-        'Bebas / Tersedia',
-        '-',
-        Icons.meeting_room,
-      ));
+      tiles.add(
+        _areaStatusTile(
+          'VIP Hall Room A',
+          'Bebas / Tersedia',
+          '-',
+          Icons.meeting_room,
+        ),
+      );
     } else {
       for (final evt in _activeEvents) {
         final evMap = evt as Map<String, dynamic>;
-        tiles.add(_areaStatusTile(
-          evMap['roomName']?.toString() ?? 'Ruangan VIP',
-          'Dipesan (Event)',
-          evMap['waktu']?.toString() ?? '18:00',
-          Icons.meeting_room,
-        ));
+        tiles.add(
+          _areaStatusTile(
+            evMap['roomName']?.toString() ?? 'Ruangan VIP',
+            'Dipesan (Event)',
+            evMap['waktu']?.toString() ?? '18:00',
+            Icons.meeting_room,
+          ),
+        );
       }
     }
 
     return tiles;
   }
 
-  Widget _areaStatusTile(String title, String status1, String status2, IconData icon) {
+  Widget _areaStatusTile(
+      String title,
+      String status1,
+      String status2,
+      IconData icon,
+      ) {
     return Container(
       width: 210,
       padding: const EdgeInsets.all(12),
@@ -864,7 +1079,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 child: Text(
                   title,
                   style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.bold, color: kGreen),
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: kGreen,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -874,10 +1092,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(status1,
-                  style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.w600)),
-              Text(status2,
-                  style: const TextStyle(fontSize: 11, color: kMuted)),
+              Text(
+                status1,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Colors.green,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                status2,
+                style: const TextStyle(fontSize: 11, color: kMuted),
+              ),
             ],
           ),
         ],
@@ -894,17 +1120,25 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: kBorder),
         ),
-        child: Column(
+        child: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
+          children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   'Pesanan Pickup Terbaru',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: kGreen,
+                  ),
                 ),
-                Icon(Icons.shopping_bag_outlined, color: kGreen, size: 20),
+                Icon(
+                  Icons.shopping_bag_outlined,
+                  color: kGreen,
+                  size: 20,
+                ),
               ],
             ),
             Divider(height: 20),
@@ -912,7 +1146,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text(
                 'Belum ada pesanan pickup untuk cabang ini hari ini.',
-                style: TextStyle(fontSize: 12, color: kMuted, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: kMuted,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           ],
@@ -920,12 +1158,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       );
     }
 
-    final displayOrders = _recentOrders.map((r) => {
-      'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
-      'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
-      'jam': r['waktu_pickup']?.toString() ?? '10:00',
-      'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
-      'status': r['status']?.toString() ?? 'Diproses',
+    final displayOrders = _recentOrders.map((r) {
+      return {
+        'id': r['kode_pesanan']?.toString() ?? 'ORD-${r['id_pickup']}',
+        'nama': r['nama_pengambil']?.toString() ?? 'Pelanggan',
+        'jam': r['waktu_pickup']?.toString() ?? '10:00',
+        'total': rupiah(((r['total_harga'] as num?) ?? 0).toInt()),
+        'status': r['status']?.toString() ?? 'Diproses',
+      };
     }).toList();
 
     return Container(
@@ -943,9 +1183,17 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             children: [
               Text(
                 'Pesanan Pickup Terbaru',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: kGreen,
+                ),
               ),
-              Icon(Icons.shopping_bag_outlined, color: kGreen, size: 20),
+              Icon(
+                Icons.shopping_bag_outlined,
+                color: kGreen,
+                size: 20,
+              ),
             ],
           ),
           const Divider(height: 20),
@@ -956,20 +1204,36 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               title: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(o['nama']!, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text(o['total']!, style: const TextStyle(fontWeight: FontWeight.w600, color: kGreen)),
+                  Text(
+                    o['nama']!,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    o['total']!,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: kGreen,
+                    ),
+                  ),
                 ],
               ),
               subtitle: Text('${o['id']} • Ambil Jam ${o['jam']}'),
               trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.orange.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   o['status']!,
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.orange),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange,
+                  ),
                 ),
               ),
             ),
@@ -989,17 +1253,25 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: kBorder),
         ),
-        child: Column(
+        child: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
+          children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   'Reservasi Hari Ini',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: kGreen,
+                  ),
                 ),
-                Icon(Icons.event_note_outlined, color: kGreen, size: 20),
+                Icon(
+                  Icons.event_note_outlined,
+                  color: kGreen,
+                  size: 20,
+                ),
               ],
             ),
             Divider(height: 20),
@@ -1007,7 +1279,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text(
                 'Belum ada reservasi untuk cabang ini hari ini.',
-                style: TextStyle(fontSize: 12, color: kMuted, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: kMuted,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           ],
@@ -1026,7 +1302,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       return {
         'id': r['kode_reservasi']?.toString() ?? 'RSV-${r['id_reservasi']}',
         'nama': nama,
-        'detail': jenis.toLowerCase() == 'regular' ? 'Meja Regular ($guests Tamu)' : '$roomName ($guests Porsi)',
+        'detail': jenis.toLowerCase() == 'regular'
+            ? 'Meja Regular ($guests Tamu)'
+            : '$roomName ($guests Porsi)',
         'jam': r['waktu']?.toString() ?? '18:00',
         'type': jenis.toLowerCase() == 'regular' ? 'Regular' : 'Event',
       };
@@ -1047,9 +1325,17 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             children: [
               Text(
                 'Reservasi Hari Ini',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kGreen),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: kGreen,
+                ),
               ),
-              Icon(Icons.event_note_outlined, color: kGreen, size: 20),
+              Icon(
+                Icons.event_note_outlined,
+                color: kGreen,
+                size: 20,
+              ),
             ],
           ),
           const Divider(height: 20),
@@ -1060,22 +1346,43 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               title: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(r['nama']!, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(
+                    r['nama']!,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
-                      color: r['type'] == 'Event' ? Colors.purple.withValues(alpha: 0.15) : Colors.blue.withValues(alpha: 0.15),
+                      color: r['type'] == 'Event'
+                          ? Colors.purple.withValues(alpha: 0.15)
+                          : Colors.blue.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       r['type']!,
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: r['type'] == 'Event' ? Colors.purple : Colors.blue),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: r['type'] == 'Event'
+                            ? Colors.purple
+                            : Colors.blue,
+                      ),
                     ),
                   ),
                 ],
               ),
               subtitle: Text('${r['id']} • ${r['detail']}'),
-              trailing: Text(r['jam']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: kGreen)),
+              trailing: Text(
+                r['jam']!,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  color: kGreen,
+                ),
+              ),
             ),
             if (r != displayReservations.last) const Divider(height: 8),
           ],
@@ -1098,8 +1405,11 @@ class _AdminPlaceholder extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.construction_outlined,
-                size: 56, color: Colors.grey.shade400),
+            Icon(
+              Icons.construction_outlined,
+              size: 56,
+              color: Colors.grey.shade400,
+            ),
             const SizedBox(height: 12),
             Text(
               'Halaman $title',
@@ -1124,19 +1434,17 @@ class _AdminPlaceholder extends StatelessWidget {
 
 // ==========================================
 // CASHFLOW (KHUSUS ADMIN PUSAT)
-// Data pendapatan harian per cabang, diambil dari Supabase:
-//  - tabel `pembayaran` dengan status_pembayaran = 'Berhasil'
-//    (pickup dan reservasi, dikelompokkan per cabang dan tanggal)
-// Cabang yang belum punya transaksi otomatis tampil Rp 0.
 // ==========================================
 
 String _rp(int v) {
   final s = v.abs().toString();
   final buf = StringBuffer();
+
   for (int i = 0; i < s.length; i++) {
     if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
     buf.write(s[i]);
   }
+
   return 'Rp ${v < 0 ? '-' : ''}$buf';
 }
 
@@ -1146,6 +1454,7 @@ String _dateLabel(DateTime d) {
     'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
     'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
   ];
+
   return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}';
 }
 
@@ -1163,9 +1472,7 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
   bool _isLoading = false;
   String? _error;
 
-  // nama cabang (dinormalisasi) -> { 'yyyy-MM-dd' -> total }
   Map<String, Map<String, int>> _reportData = {};
-  // nama cabang dari database yang tidak ada di ibcBranches
   List<String> _extraBranches = [];
 
   @override
@@ -1176,13 +1483,15 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
 
   Future<void> _loadReport() async {
     if (!SupabaseService.isInitialized) return;
+
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
-      final data = await SupabaseService.fetchCashflowReport(rangeDays: _range);
+      final data =
+      await SupabaseService.fetchCashflowReport(rangeDays: _range);
 
       final normalized = <String, Map<String, int>>{};
       final knownNorm = ibcBranches.map(_normBranch).toSet();
@@ -1191,7 +1500,11 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
       data.forEach((name, perDay) {
         final key = _normBranch(name);
         final target = normalized.putIfAbsent(key, () => {});
-        perDay.forEach((tgl, v) => target[tgl] = (target[tgl] ?? 0) + v);
+
+        perDay.forEach((tgl, v) {
+          target[tgl] = (target[tgl] ?? 0) + v;
+        });
+
         if (!knownNorm.contains(key) && !extras.contains(name)) {
           extras.add(name);
         }
@@ -1205,7 +1518,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
       }
     } catch (e) {
       debugPrint('[AdminCashflowPage] Error: $e');
-      if (mounted) setState(() => _error = 'Gagal memuat cashflow: $e');
+
+      if (mounted) {
+        setState(() => _error = 'Gagal memuat cashflow: $e');
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -1216,6 +1532,7 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
   int _getRevenue(String branch, DateTime day) {
     final tglKey =
         '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
     return _reportData[_normBranch(branch)]?[tglKey] ?? 0;
   }
 
@@ -1246,8 +1563,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                     color: kGreen,
                   ),
                 ),
-                Text(label,
-                    style: const TextStyle(fontSize: 12, color: kMuted)),
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 12, color: kMuted),
+                ),
               ],
             ),
           ),
@@ -1259,6 +1578,7 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
   @override
   Widget build(BuildContext context) {
     final today = DateTime.now();
+
     final dates = [
       for (int i = 0; i < _range; i++)
         DateTime(today.year, today.month, today.day - i),
@@ -1270,12 +1590,23 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
       for (final b in branches)
         b: dates.fold<int>(0, (sum, d) => sum + _getRevenue(b, d)),
     };
-    final grandTotal = branchTotals.values.fold<int>(0, (a, b) => a + b);
-    final todayTotal =
-    branches.fold<int>(0, (sum, b) => sum + _getRevenue(b, dates.first));
-    final topBranch =
-    branchTotals.entries.reduce((a, b) => a.value >= b.value ? a : b);
-    final maxBranch = topBranch.value == 0 ? 1 : topBranch.value;
+
+    final grandTotal =
+    branchTotals.values.fold<int>(0, (a, b) => a + b);
+
+    final todayTotal = branches.fold<int>(
+      0,
+          (sum, b) => sum + _getRevenue(b, dates.first),
+    );
+
+    final topBranch = branchTotals.entries.isEmpty
+        ? null
+        : branchTotals.entries.reduce(
+          (a, b) => a.value >= b.value ? a : b,
+    );
+
+    final maxBranch =
+    topBranch == null || topBranch.value == 0 ? 1 : topBranch.value;
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -1343,23 +1674,36 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
           spacing: 16,
           runSpacing: 16,
           children: [
-            _stat('Pendapatan hari ini (semua cabang)', _rp(todayTotal),
-                Icons.today_outlined),
-            _stat('Total $_range hari terakhir', _rp(grandTotal),
-                Icons.account_balance_wallet_outlined),
-            _stat('Rata-rata per hari', _rp(grandTotal ~/ _range),
-                Icons.trending_up),
             _stat(
-                'Cabang tertinggi',
-                grandTotal == 0 ? '-' : topBranch.key,
-                Icons.emoji_events_outlined),
+              'Pendapatan hari ini (semua cabang)',
+              _rp(todayTotal),
+              Icons.today_outlined,
+            ),
+            _stat(
+              'Total $_range hari terakhir',
+              _rp(grandTotal),
+              Icons.account_balance_wallet_outlined,
+            ),
+            _stat(
+              'Rata-rata per hari',
+              _rp(grandTotal ~/ _range),
+              Icons.trending_up,
+            ),
+            _stat(
+              'Cabang tertinggi',
+              grandTotal == 0 ? '-' : (topBranch?.key ?? '-'),
+              Icons.emoji_events_outlined,
+            ),
           ],
         ),
         const SizedBox(height: 24),
         const Text(
           'Total per cabang',
           style: TextStyle(
-              fontSize: 16, fontWeight: FontWeight.w600, color: kGreen),
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: kGreen,
+          ),
         ),
         const SizedBox(height: 10),
         for (final e in branchTotals.entries)
@@ -1377,15 +1721,19 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(e.key,
-                          style: const TextStyle(
-                              fontSize: 13, color: kGreen)),
+                      child: Text(
+                        e.key,
+                        style: const TextStyle(fontSize: 13, color: kGreen),
+                      ),
                     ),
-                    Text(_rp(e.value),
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: kGreen)),
+                    Text(
+                      _rp(e.value),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kGreen,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -1405,7 +1753,10 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
         const Text(
           'Pendapatan per hari',
           style: TextStyle(
-              fontSize: 16, fontWeight: FontWeight.w600, color: kGreen),
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: kGreen,
+          ),
         ),
         const SizedBox(height: 10),
         Container(
@@ -1430,20 +1781,33 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
                       child: Text(b, textAlign: TextAlign.right),
                     ),
                   ),
-                const DataColumn(numeric: true, label: Text('Total')),
+                const DataColumn(
+                  numeric: true,
+                  label: Text('Total'),
+                ),
               ],
               rows: [
                 for (final d in dates)
-                  DataRow(cells: [
-                    DataCell(Text(_dateLabel(d))),
-                    for (final b in branches)
-                      DataCell(Text(_rp(_getRevenue(b, d)))),
-                    DataCell(Text(
-                      _rp(branches.fold<int>(
-                          0, (s, b) => s + _getRevenue(b, d))),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    )),
-                  ]),
+                  DataRow(
+                    cells: [
+                      DataCell(Text(_dateLabel(d))),
+                      for (final b in branches)
+                        DataCell(Text(_rp(_getRevenue(b, d)))),
+                      DataCell(
+                        Text(
+                          _rp(
+                            branches.fold<int>(
+                              0,
+                                  (s, b) => s + _getRevenue(b, d),
+                            ),
+                          ),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -1459,25 +1823,35 @@ class _AdminCashflowPageState extends State<AdminCashflowPage> {
 
 class AdminMenuPage extends StatefulWidget {
   final String branch;
+  final bool isPusat;
 
-  const AdminMenuPage({super.key, required this.branch});
+  const AdminMenuPage({
+    super.key,
+    required this.branch,
+    required this.isPusat,
+  });
 
   @override
   State<AdminMenuPage> createState() => _AdminMenuPageState();
 }
 
 class _AdminMenuPageState extends State<AdminMenuPage> {
-  static const List<String> _categories = ['Makanan', 'Minuman', 'Camilan'];
+  static const List<String> _categories = [
+    'Makanan',
+    'Minuman',
+    'Camilan',
+  ];
+
   static const int _perPage = 8;
 
-  // Lebar kolom tabel
   static const double _wNo = 56;
   static const double _wCat = 120;
   static const double _wPrice = 130;
   static const double _wStatus = 140;
-  static const double _wAction = 240;
+  static const double _wAction = 300;
 
   final _search = TextEditingController();
+
   String _category = 'Semua';
   String _status = 'Semua';
   int _page = 0;
@@ -1494,13 +1868,38 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
     super.dispose();
   }
 
+  // ==========================================
+  // HAK AKSES MENU
+  // ==========================================
+
+  bool _canManage(AdminMenuItem item) {
+    if (widget.isPusat) {
+      return item.tipeMenu == 'umum';
+    }
+
+    return item.tipeMenu == 'cabang';
+  }
+
   List<AdminMenuItem> _filtered() {
     final q = _search.text.trim().toLowerCase();
+
     return adminMenuStore.itemsOf(widget.branch).where((m) {
-      if (q.isNotEmpty && !m.name.toLowerCase().contains(q)) return false;
-      if (_category != 'Semua' && m.category != _category) return false;
-      if (_status == 'Tersedia' && !m.available) return false;
-      if (_status == 'Disembunyikan' && m.available) return false;
+      if (q.isNotEmpty && !m.name.toLowerCase().contains(q)) {
+        return false;
+      }
+
+      if (_category != 'Semua' && m.category != _category) {
+        return false;
+      }
+
+      if (_status == 'Tersedia' && !m.available) {
+        return false;
+      }
+
+      if (_status == 'Disembunyikan' && m.available) {
+        return false;
+      }
+
       return true;
     }).toList();
   }
@@ -1514,10 +1913,19 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
   Future<void> _openForm({AdminMenuItem? item}) async {
     final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => _MenuFormDialog(item: item, branch: widget.branch),
+      builder: (_) => _MenuFormDialog(
+        item: item,
+        branch: widget.branch,
+        isPusat: widget.isPusat,
+      ),
     );
+
     if (saved == true) {
-      _toast(item == null ? 'Menu berhasil ditambahkan' : 'Menu berhasil diubah');
+      _toast(
+        item == null
+            ? 'Menu berhasil ditambahkan'
+            : 'Menu berhasil diubah',
+      );
     }
   }
 
@@ -1539,14 +1947,22 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                     height: 150,
                     width: double.infinity,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    errorBuilder: (_, __, ___) =>
+                    const SizedBox.shrink(),
                   ),
                 ),
                 const SizedBox(height: 12),
               ],
+              infoRow(
+                'Jenis menu',
+                item.tipeMenu == 'umum' ? 'Menu Umum' : 'Menu Cabang',
+              ),
               infoRow('Kategori', item.category),
               infoRow('Harga satuan', rupiah(item.price)),
-              infoRow('Status', item.available ? 'Tersedia' : 'Disembunyikan'),
+              infoRow(
+                'Status',
+                item.available ? 'Tersedia' : 'Disembunyikan',
+              ),
               infoRow('Deskripsi', item.description),
             ],
           ),
@@ -1575,8 +1991,14 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(dialogContext);
+
               try {
-                await adminMenuStore.remove(item);
+                await adminMenuStore.remove(
+                  item,
+                  branch: widget.branch,
+                  isPusat: widget.isPusat,
+                );
+
                 if (mounted) _toast('Menu berhasil dihapus');
               } catch (e) {
                 if (mounted) _toast('Gagal menghapus menu: $e');
@@ -1589,13 +2011,21 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
     );
   }
 
-  // ---------- komponen kecil ----------
+  // ==========================================
+  // KOMPONEN TABEL DAN FILTER
+  // ==========================================
 
-  Widget _filterBox({required String label, required Widget child}) {
+  Widget _filterBox({
+    required String label,
+    required Widget child,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: kMuted)),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: kMuted),
+        ),
         const SizedBox(height: 4),
         Container(
           height: 42,
@@ -1623,7 +2053,10 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
         value: value,
         style: const TextStyle(fontSize: 12, color: kGreen),
         items: items
-            .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+            .map((e) => DropdownMenuItem(
+          value: e,
+          child: Text(e),
+        ))
             .toList(),
         onChanged: (v) {
           if (v != null) onChanged(v);
@@ -1650,7 +2083,11 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
     );
   }
 
-  Widget _actionBtn(String label, VoidCallback onTap, {Color? color}) {
+  Widget _actionBtn(
+      String label,
+      VoidCallback onTap, {
+        Color? color,
+      }) {
     return OutlinedButton(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
@@ -1658,7 +2095,9 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         foregroundColor: color ?? kGreen,
         side: const BorderSide(color: kBorder),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(6),
+        ),
         textStyle: const TextStyle(fontSize: 11),
       ),
       child: Text(label),
@@ -1670,6 +2109,7 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
       text,
       style: const TextStyle(fontSize: 11, color: kMuted),
     );
+
     return width == null
         ? Expanded(child: t)
         : SizedBox(width: width, child: t);
@@ -1710,20 +2150,39 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
             ),
           ),
           Expanded(
-            child: Text(
-              m.name,
-              style: const TextStyle(fontSize: 12, color: kGreen),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  m.name,
+                  style: const TextStyle(fontSize: 12, color: kGreen),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  m.tipeMenu == 'umum' ? 'Menu Umum' : 'Menu Cabang',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: m.tipeMenu == 'umum'
+                        ? Colors.blue.shade700
+                        : kMuted,
+                  ),
+                ),
+              ],
             ),
           ),
           SizedBox(
             width: _wCat,
-            child: Text(m.category,
-                style: const TextStyle(fontSize: 12, color: kGreen)),
+            child: Text(
+              m.category,
+              style: const TextStyle(fontSize: 12, color: kGreen),
+            ),
           ),
           SizedBox(
             width: _wPrice,
-            child: Text(rupiah(m.price),
-                style: const TextStyle(fontSize: 12, color: kGreen)),
+            child: Text(
+              rupiah(m.price),
+              style: const TextStyle(fontSize: 12, color: kGreen),
+            ),
           ),
           SizedBox(
             width: _wStatus,
@@ -1737,11 +2196,24 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
             child: Row(
               children: [
                 _actionBtn('Lihat', () => _openDetail(m)),
-                const SizedBox(width: 6),
-                _actionBtn('Edit', () => _openForm(item: m)),
-                const SizedBox(width: 6),
-                _actionBtn('Hapus', () => _confirmDelete(m),
-                    color: Colors.red.shade700),
+                if (_canManage(m)) ...[
+                  const SizedBox(width: 6),
+                  _actionBtn('Edit', () => _openForm(item: m)),
+                  const SizedBox(width: 6),
+                  _actionBtn(
+                    'Hapus',
+                        () => _confirmDelete(m),
+                    color: Colors.red.shade700,
+                  ),
+                ],
+                if (!_canManage(m))
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: Text(
+                      'Hanya lihat',
+                      style: TextStyle(fontSize: 10, color: kMuted),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1756,8 +2228,14 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
       listenable: adminMenuStore,
       builder: (context, _) {
         final all = _filtered();
-        final pageCount = (all.length / _perPage).ceil().clamp(1, 9999);
-        if (_page >= pageCount) _page = pageCount - 1;
+
+        final pageCount =
+        (all.length / _perPage).ceil().clamp(1, 9999);
+
+        if (_page >= pageCount) {
+          _page = pageCount - 1;
+        }
+
         final start = _page * _perPage;
         final end = (start + _perPage).clamp(0, all.length);
         final rows = all.sublist(start, end);
@@ -1779,6 +2257,7 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                 onChanged: (_) => setState(() => _page = 0),
               ),
             );
+
             final categoryField = _filterBox(
               label: 'Kategori',
               child: _dropdown(
@@ -1790,11 +2269,16 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                 }),
               ),
             );
+
             final statusField = _filterBox(
               label: 'Status',
               child: _dropdown(
                 value: _status,
-                items: const ['Semua', 'Tersedia', 'Disembunyikan'],
+                items: const [
+                  'Semua',
+                  'Tersedia',
+                  'Disembunyikan',
+                ],
                 onChanged: (v) => setState(() {
                   _status = v;
                   _page = 0;
@@ -1823,7 +2307,10 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                           SizedBox(height: 4),
                           Text(
                             'Tambah, lihat, ubah, dan hapus menu restoran.',
-                            style: TextStyle(fontSize: 12, color: kMuted),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: kMuted,
+                            ),
                           ),
                         ],
                       ),
@@ -1831,7 +2318,8 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                     IconButton(
                       tooltip: 'Muat ulang menu',
                       onPressed: () => adminMenuStore.loadBranch(
-                        widget.branch, forceRefresh: true,
+                        widget.branch,
+                        forceRefresh: true,
                       ),
                       icon: const Icon(Icons.refresh, color: kGreen),
                     ),
@@ -1841,7 +2329,9 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                         backgroundColor: kGreen,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 22, vertical: 14),
+                          horizontal: 22,
+                          vertical: 14,
+                        ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(6),
                         ),
@@ -1858,7 +2348,10 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
                       adminMenuStore.errorOf(widget.branch)!,
-                      style: const TextStyle(color: Colors.red, fontSize: 12),
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 const SizedBox(height: 8),
@@ -1907,8 +2400,8 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: SizedBox(
-                          width: constraints.maxWidth - 50 < 820
-                              ? 820
+                          width: constraints.maxWidth - 50 < 880
+                              ? 880
                               : constraints.maxWidth - 50,
                           child: Column(
                             children: [
@@ -1921,7 +2414,8 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                                         ? 'Memuat data menu...'
                                         : 'Tidak ada menu yang cocok.',
                                     style: const TextStyle(
-                                      fontSize: 12, color: kMuted,
+                                      fontSize: 12,
+                                      color: kMuted,
                                     ),
                                   ),
                                 )
@@ -1945,15 +2439,19 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                                   ? 'Menampilkan 0 dari 0 menu'
                                   : 'Menampilkan ${start + 1}-$end dari ${all.length} menu',
                               style: const TextStyle(
-                                  fontSize: 11, color: kMuted),
+                                fontSize: 11,
+                                color: kMuted,
+                              ),
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 const Text(
                                   '$_perPage per halaman',
-                                  style:
-                                  TextStyle(fontSize: 11, color: kMuted),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: kMuted,
+                                  ),
                                 ),
                                 const SizedBox(width: 12),
                                 _actionBtn(
@@ -1966,7 +2464,9 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                                 const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 7),
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: kGreen,
                                     borderRadius: BorderRadius.circular(6),
@@ -1974,7 +2474,9 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                                   child: Text(
                                     '${_page + 1}',
                                     style: const TextStyle(
-                                        fontSize: 11, color: Colors.white),
+                                      fontSize: 11,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
@@ -1983,8 +2485,9 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
                                   _page < pageCount - 1
                                       ? () => setState(() => _page++)
                                       : () {},
-                                  color:
-                                  _page < pageCount - 1 ? kGreen : kMuted,
+                                  color: _page < pageCount - 1
+                                      ? kGreen
+                                      : kMuted,
                                 ),
                               ],
                             ),
@@ -2010,23 +2513,36 @@ class _AdminMenuPageState extends State<AdminMenuPage> {
 class _MenuFormDialog extends StatefulWidget {
   final AdminMenuItem? item;
   final String branch;
+  final bool isPusat;
 
-  const _MenuFormDialog({this.item, required this.branch});
+  const _MenuFormDialog({
+    this.item,
+    required this.branch,
+    required this.isPusat,
+  });
 
   @override
   State<_MenuFormDialog> createState() => _MenuFormDialogState();
 }
 
 class _MenuFormDialogState extends State<_MenuFormDialog> {
-  static const List<String> _categories = ['Makanan', 'Minuman', 'Camilan'];
+  static const List<String> _categories = [
+    'Makanan',
+    'Minuman',
+    'Camilan',
+  ];
 
   final _formKey = GlobalKey<FormState>();
+
   late final TextEditingController _name;
   late final TextEditingController _price;
   late final TextEditingController _desc;
+
   late String _category;
   late bool _available;
+
   final ImagePicker _imagePicker = ImagePicker();
+
   XFile? _selectedImage;
   Uint8List? _previewBytes;
   bool _saving = false;
@@ -2034,10 +2550,15 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
   @override
   void initState() {
     super.initState();
+
     final it = widget.item;
+
     _name = TextEditingController(text: it?.name ?? '');
-    _price = TextEditingController(text: it == null ? '' : '${it.price}');
+    _price = TextEditingController(
+      text: it == null ? '' : '${it.price}',
+    );
     _desc = TextEditingController(text: it?.description ?? '');
+
     _category = it?.category ?? _categories.first;
     _available = it?.available ?? true;
   }
@@ -2057,9 +2578,12 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
         imageQuality: 85,
         maxWidth: 1600,
       );
+
       if (image != null && mounted) {
         final bytes = await image.readAsBytes();
+
         if (!mounted) return;
+
         setState(() {
           _selectedImage = image;
           _previewBytes = bytes;
@@ -2075,7 +2599,9 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
   }
 
   Future<void> _save() async {
-    if (_saving || !(_formKey.currentState?.validate() ?? false)) return;
+    if (_saving || !(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
 
     setState(() => _saving = true);
 
@@ -2083,9 +2609,9 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
       final name = _name.text.trim();
       final price = int.parse(_price.text.trim());
       final desc = _desc.text.trim();
+
       String? photoUrl;
 
-      // Foto lama tetap dipakai jika pengguna tidak memilih foto baru.
       if (_selectedImage != null) {
         photoUrl = await SupabaseService.uploadMenuPicture(
           imageFile: _selectedImage!,
@@ -2093,9 +2619,11 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
       }
 
       final it = widget.item;
+
       if (it == null) {
         await adminMenuStore.add(
           branch: widget.branch,
+          isPusat: widget.isPusat,
           name: name,
           category: _category,
           price: price,
@@ -2106,6 +2634,8 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
       } else {
         await adminMenuStore.update(
           it,
+          branch: widget.branch,
+          isPusat: widget.isPusat,
           name: name,
           category: _category,
           price: price,
@@ -2127,16 +2657,24 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
     }
   }
 
-  InputDecoration _dec(String label) => InputDecoration(
-    labelText: label,
-    isDense: true,
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-  );
+  InputDecoration _dec(String label) {
+    return InputDecoration(
+      labelText: label,
+      isDense: true,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final menuType = widget.isPusat ? 'Menu Umum' : 'Menu Cabang';
+
     return AlertDialog(
-      title: Text(widget.item == null ? 'Tambah Menu' : 'Edit Menu'),
+      title: Text(
+        widget.item == null ? 'Tambah $menuType' : 'Edit Menu',
+      ),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -2145,32 +2683,66 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F4F2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    widget.item == null
+                        ? widget.isPusat
+                        ? 'Menu ini akan menjadi Menu Umum dan tersedia untuk seluruh cabang.'
+                        : 'Menu ini hanya akan tersedia untuk ${widget.branch}.'
+                        : 'Jenis menu: ${widget.item!.tipeMenu == 'umum' ? 'Menu Umum' : 'Menu Cabang'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: kGreen,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _name,
                   decoration: _dec('Nama menu'),
-                  validator: (v) =>
-                  (v ?? '').trim().isEmpty ? 'Nama menu wajib diisi' : null,
+                  validator: (v) => (v ?? '').trim().isEmpty
+                      ? 'Nama menu wajib diisi'
+                      : null,
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
                   initialValue: _category,
                   decoration: _dec('Kategori'),
                   items: _categories
-                      .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                      .map(
+                        (e) => DropdownMenuItem(
+                      value: e,
+                      child: Text(e),
+                    ),
+                  )
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setState(() => _category = v);
+                    if (v != null) {
+                      setState(() => _category = v);
+                    }
                   },
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _price,
                   keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                  ],
                   decoration: _dec('Harga satuan (Rp)'),
                   validator: (v) {
                     final n = int.tryParse((v ?? '').trim());
-                    if (n == null || n <= 0) return 'Harga harus lebih dari 0';
+
+                    if (n == null || n <= 0) {
+                      return 'Harga harus lebih dari 0';
+                    }
+
                     return null;
                   },
                 ),
@@ -2181,7 +2753,7 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
                   decoration: _dec('Deskripsi'),
                 ),
                 const SizedBox(height: 14),
-                Align(
+                const Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
                     'Foto menu',
@@ -2197,8 +2769,6 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: Image.memory(
-                      // Preview foto yang dipilih dari galeri.
-                      // Dibaca dari XFile agar tidak bergantung pada path lokal.
                       _previewBytes ?? Uint8List(0),
                       height: 150,
                       width: double.infinity,
@@ -2225,14 +2795,19 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
                 OutlinedButton.icon(
                   onPressed: _saving ? null : _pickImage,
                   icon: const Icon(Icons.photo_library_outlined),
-                  label: Text(_selectedImage == null
-                      ? 'Pilih foto dari galeri'
-                      : 'Ganti foto'),
+                  label: Text(
+                    _selectedImage == null
+                        ? 'Pilih foto dari galeri'
+                        : 'Ganti foto',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Tersedia', style: TextStyle(fontSize: 13)),
+                  title: const Text(
+                    'Tersedia',
+                    style: TextStyle(fontSize: 13),
+                  ),
                   subtitle: const Text(
                     'Matikan untuk menyembunyikan menu',
                     style: TextStyle(fontSize: 11),
@@ -2251,16 +2826,18 @@ class _MenuFormDialogState extends State<_MenuFormDialog> {
           child: const Text('Batal'),
         ),
         ElevatedButton(
-          onPressed: _save,
+          onPressed: _saving ? null : _save,
           style: ElevatedButton.styleFrom(
             backgroundColor: kGreen,
             foregroundColor: Colors.white,
           ),
           child: _saving
               ? const SizedBox(
-            width: 18, height: 18,
+            width: 18,
+            height: 18,
             child: CircularProgressIndicator(
-              strokeWidth: 2, color: Colors.white,
+              strokeWidth: 2,
+              color: Colors.white,
             ),
           )
               : const Text('Simpan'),
