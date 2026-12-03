@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../common.dart';
+import '../services/history_service.dart';
 import '../services/supabase_service.dart';
 import 'cart_screens.dart';
 
@@ -44,14 +45,17 @@ class _ProfileViewState extends State<ProfileView> {
       final profile = await SupabaseService.fetchUserProfile(_userEmail);
       if (profile != null && mounted) {
         setState(() {
-          if (profile['nama'] != null && profile['nama'].toString().isNotEmpty) {
+          if (profile['nama'] != null &&
+              profile['nama'].toString().isNotEmpty) {
             _userName = profile['nama'].toString();
             widget.user.name = _userName;
           }
-          if (profile['no_telp'] != null && profile['no_telp'].toString().isNotEmpty) {
+          if (profile['no_telp'] != null &&
+              profile['no_telp'].toString().isNotEmpty) {
             _userPhone = profile['no_telp'].toString();
           }
-          if (profile['foto'] != null && profile['foto'].toString().isNotEmpty) {
+          if (profile['foto'] != null &&
+              profile['foto'].toString().isNotEmpty) {
             _userPhotoUrl = profile['foto'].toString();
           }
         });
@@ -68,7 +72,7 @@ class _ProfileViewState extends State<ProfileView> {
         return AlertDialog(
           title: const Text('Keluar dari akun?'),
           content:
-              const Text('Apakah Anda yakin ingin keluar dari IBC Dining?'),
+          const Text('Apakah Anda yakin ingin keluar dari IBC Dining?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -120,7 +124,9 @@ class _ProfileViewState extends State<ProfileView> {
   void _openOrderHistory() {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const OrderHistoryView()),
+      MaterialPageRoute(
+        builder: (_) => OrderHistoryView(userEmail: _userEmail),
+      ),
     );
   }
 
@@ -152,14 +158,14 @@ class _ProfileViewState extends State<ProfileView> {
                   border: Border.all(color: const Color(0xFFD7DED9), width: 2),
                   image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
                       ? DecorationImage(
-                          image: NetworkImage(_userPhotoUrl!),
-                          fit: BoxFit.cover,
-                        )
+                    image: NetworkImage(_userPhotoUrl!),
+                    fit: BoxFit.cover,
+                  )
                       : null,
                 ),
                 child: (_userPhotoUrl == null || _userPhotoUrl!.isEmpty)
                     ? const Icon(Icons.person_outline,
-                        color: ProfileView.primaryColor, size: 28)
+                    color: ProfileView.primaryColor, size: 28)
                     : null,
               ),
               const SizedBox(width: 14),
@@ -181,8 +187,8 @@ class _ProfileViewState extends State<ProfileView> {
                     const SizedBox(height: 2),
                     Text(
                       '$_userEmail${_userPhone != '-' ? ' • $_userPhone' : ''}',
-                      style: TextStyle(
-                          fontSize: 12, color: Colors.grey.shade600),
+                      style:
+                      TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
                   ],
                 ),
@@ -196,7 +202,7 @@ class _ProfileViewState extends State<ProfileView> {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10)),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   textStyle: const TextStyle(
                       fontSize: 11, fontWeight: FontWeight.w600),
                 ),
@@ -229,8 +235,8 @@ class _ProfileViewState extends State<ProfileView> {
                 SizedBox(width: 12),
                 Expanded(
                   child: Text('Riwayat Pesanan',
-                      style: TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w500)),
+                      style:
+                      TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
                 ),
                 Icon(Icons.chevron_right, size: 18),
               ],
@@ -254,7 +260,7 @@ class _ProfileViewState extends State<ProfileView> {
                 SizedBox(width: 10),
                 Text('Keluar dari Akun',
                     style:
-                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
@@ -264,10 +270,128 @@ class _ProfileViewState extends State<ProfileView> {
   }
 }
 
-// HALAMAN RIWAYAT PESANAN
+// HALAMAN RIWAYAT PESANAN (PICKUP + RESERVASI REGULAR & EVENT)
 
-class OrderHistoryView extends StatelessWidget {
-  const OrderHistoryView({super.key});
+class OrderHistoryView extends StatefulWidget {
+  final String? userEmail;
+
+  const OrderHistoryView({super.key, this.userEmail});
+
+  @override
+  State<OrderHistoryView> createState() => _OrderHistoryViewState();
+}
+
+class _OrderHistoryViewState extends State<OrderHistoryView> {
+  String _selectedFilter = 'Semua'; // 'Semua', 'Pesanan', 'Reservasi', 'Batal'
+  bool _isLoadingReservations = false;
+  List<UserReservationHistoryItem> _reservations = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReservations();
+  }
+
+  Future<void> _loadReservations() async {
+    if (!SupabaseService.isInitialized) return;
+    setState(() => _isLoadingReservations = true);
+
+    try {
+      final items = await ReservationHistoryService.fetchHistory(
+        idUser: SupabaseService.activeUserId,
+        email: widget.userEmail,
+      );
+      if (!mounted) return;
+      setState(() {
+        _reservations = items;
+      });
+    } catch (e) {
+      debugPrint('[OrderHistoryView] Error _loadReservations: $e');
+    } finally {
+      if (mounted) setState(() => _isLoadingReservations = false);
+    }
+  }
+
+  void _showReservationDetail(UserReservationHistoryItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  item.code,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: kGreen,
+                  ),
+                ),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: item.isCancelled
+                        ? Colors.red.withValues(alpha: 0.12)
+                        : const Color(0xFFE8EEE9),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    item.statusLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: item.isCancelled ? Colors.red : kGreen,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+            _detailRow('Jenis Reservasi', item.jenisReservasi),
+            _detailRow('Cabang', item.cabang),
+            _detailRow('Jadwal', '${item.tanggal} · ${item.waktu}'),
+            _detailRow('Rincian', item.detailSingkat),
+            if (item.totalEstimasi > 0)
+              _detailRow('Total Estimasi', rupiah(item.totalEstimasi)),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(label,
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600, color: kGreen),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -277,7 +401,7 @@ class OrderHistoryView extends StatelessWidget {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
               child: Row(
                 children: [
                   IconButton(
@@ -285,14 +409,51 @@ class OrderHistoryView extends StatelessWidget {
                     icon: const Icon(Icons.arrow_back, color: kGreen),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
-                    'Riwayat Pesanan',
-                    style: TextStyle(
-                      fontSize: 25,
-                      fontFamily: 'Times New Roman',
-                      color: kGreen,
+                  const Expanded(
+                    child: Text(
+                      'Riwayat Pesanan',
+                      style: TextStyle(
+                        fontSize: 25,
+                        fontFamily: 'Times New Roman',
+                        color: kGreen,
+                      ),
                     ),
                   ),
+                  IconButton(
+                    onPressed: _loadReservations,
+                    icon: const Icon(Icons.refresh, color: kGreen),
+                    tooltip: 'Muat ulang histori',
+                  ),
+                ],
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+              child: Row(
+                children: [
+                  for (final filter in const [
+                    'Semua',
+                    'Pesanan',
+                    'Reservasi',
+                    'Batal',
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(filter, style: const TextStyle(fontSize: 12)),
+                        selected: _selectedFilter == filter,
+                        selectedColor: kGreen,
+                        labelStyle: TextStyle(
+                          color: _selectedFilter == filter
+                              ? Colors.white
+                              : kGreen,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onSelected: (_) =>
+                            setState(() => _selectedFilter = filter),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -300,8 +461,179 @@ class OrderHistoryView extends StatelessWidget {
               child: ListenableBuilder(
                 listenable: cartController,
                 builder: (context, _) {
-                  final orders = cartController.orders;
-                  if (orders.isEmpty) {
+                  final List<Widget> entries = [];
+
+                  // 1. Histori Pesanan Pickup
+                  if (_selectedFilter == 'Semua' ||
+                      _selectedFilter == 'Pesanan' ||
+                      _selectedFilter == 'Batal') {
+                    for (final order in cartController.orders) {
+                      final isOrderCancelled =
+                      order.status.label.toLowerCase().contains('batal');
+                      if (_selectedFilter == 'Batal' && !isOrderCancelled) {
+                        continue;
+                      }
+
+                      entries.add(
+                        Material(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => OrderStatusView(order: order),
+                                ),
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.takeout_dining_outlined,
+                                          color: kGreen, size: 19),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${order.reference} · Pickup',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: kGreen),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: isOrderCancelled
+                                              ? Colors.red.withValues(alpha: 0.12)
+                                              : const Color(0xFFE8EEE9),
+                                          borderRadius:
+                                          BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          order.status.label,
+                                          style: TextStyle(
+                                              fontSize: 10,
+                                              color: isOrderCancelled
+                                                  ? Colors.red
+                                                  : kGreen,
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(fmtDateTime(order.createdAt),
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey.shade600)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                  }
+
+                  // 2. Histori Reservasi (Regular & Event, Berhasil & Batal)
+                  if (_selectedFilter == 'Semua' ||
+                      _selectedFilter == 'Reservasi' ||
+                      _selectedFilter == 'Batal') {
+                    for (final rsv in _reservations) {
+                      if (_selectedFilter == 'Batal' && !rsv.isCancelled) {
+                        continue;
+                      }
+
+                      entries.add(
+                        Material(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => _showReservationDetail(rsv),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        rsv.jenisReservasi == 'Regular'
+                                            ? Icons.table_restaurant_outlined
+                                            : Icons.celebration_outlined,
+                                        color: rsv.isCancelled
+                                            ? Colors.red
+                                            : kGreen,
+                                        size: 19,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${rsv.code} · Reservasi ${rsv.jenisReservasi}',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: kGreen),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: rsv.isCancelled
+                                              ? Colors.red.withValues(alpha: 0.12)
+                                              : const Color(0xFFE8EEE9),
+                                          borderRadius:
+                                          BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          rsv.statusLabel,
+                                          style: TextStyle(
+                                              fontSize: 10,
+                                              color: rsv.isCancelled
+                                                  ? Colors.red
+                                                  : kGreen,
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    rsv.detailSingkat,
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.black87),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${rsv.cabang} · ${rsv.tanggal} (${rsv.waktu})',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                  }
+
+                  if (_isLoadingReservations && entries.isEmpty) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  if (entries.isEmpty) {
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(32),
@@ -312,7 +644,7 @@ class OrderHistoryView extends StatelessWidget {
                                 size: 64, color: Colors.grey.shade400),
                             const SizedBox(height: 16),
                             const Text(
-                              'Belum Ada Pesanan',
+                              'Belum Ada Riwayat',
                               style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w700,
@@ -320,7 +652,7 @@ class OrderHistoryView extends StatelessWidget {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Pesanan yang berhasil dibuat melalui checkout akan muncul di halaman ini.',
+                              'Riwayat pesanan dan reservasi (baik berhasil maupun batal) akan muncul di halaman ini.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 13,
@@ -335,70 +667,9 @@ class OrderHistoryView extends StatelessWidget {
 
                   return ListView.separated(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                    itemCount: orders.length,
+                    itemCount: entries.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final order = orders[index];
-                      return Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      OrderStatusView(order: order)),
-                            );
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.receipt_long_outlined,
-                                        color: kGreen, size: 19),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        order.reference,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: kGreen),
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFE8EEE9),
-                                        borderRadius:
-                                            BorderRadius.circular(20),
-                                      ),
-                                      child: Text(
-                                        order.status.label,
-                                        style: const TextStyle(
-                                            fontSize: 10,
-                                            color: kGreen,
-                                            fontWeight: FontWeight.w600),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Text(fmtDateTime(order.createdAt),
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey.shade600)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
+                    itemBuilder: (_, index) => entries[index],
                   );
                 },
               ),
@@ -598,16 +869,20 @@ class _EditProfileViewState extends State<EditProfileView> {
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: const Color(0xFFE7ECE8),
-                            border: Border.all(color: const Color(0xFF19352B), width: 2),
-                            image: (_currentPhotoUrl != null && _currentPhotoUrl!.isNotEmpty)
+                            border: Border.all(
+                                color: const Color(0xFF19352B), width: 2),
+                            image: (_currentPhotoUrl != null &&
+                                _currentPhotoUrl!.isNotEmpty)
                                 ? DecorationImage(
-                                    image: NetworkImage(_currentPhotoUrl!),
-                                    fit: BoxFit.cover,
-                                  )
+                              image: NetworkImage(_currentPhotoUrl!),
+                              fit: BoxFit.cover,
+                            )
                                 : null,
                           ),
-                          child: (_currentPhotoUrl == null || _currentPhotoUrl!.isEmpty)
-                              ? const Icon(Icons.person, size: 48, color: Color(0xFF19352B))
+                          child: (_currentPhotoUrl == null ||
+                              _currentPhotoUrl!.isEmpty)
+                              ? const Icon(Icons.person,
+                              size: 48, color: Color(0xFF19352B))
                               : null,
                         ),
                         if (_isUploading)
@@ -618,7 +893,8 @@ class _EditProfileViewState extends State<EditProfileView> {
                                 color: Colors.black.withValues(alpha: 0.4),
                               ),
                               child: const Center(
-                                child: CircularProgressIndicator(color: Colors.white),
+                                child: CircularProgressIndicator(
+                                    color: Colors.white),
                               ),
                             ),
                           ),
@@ -627,7 +903,8 @@ class _EditProfileViewState extends State<EditProfileView> {
                     const SizedBox(height: 10),
                     TextButton.icon(
                       onPressed: _isUploading ? null : _pickAndUploadPhoto,
-                      icon: const Icon(Icons.camera_alt_outlined, size: 18, color: Color(0xFF19352B)),
+                      icon: const Icon(Icons.camera_alt_outlined,
+                          size: 18, color: Color(0xFF19352B)),
                       label: const Text(
                         'Ganti Foto Profil',
                         style: TextStyle(
@@ -662,7 +939,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                   filled: true,
                   fillColor: Colors.white,
                   contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
@@ -701,7 +978,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                   filled: true,
                   fillColor: Colors.white,
                   contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
@@ -751,18 +1028,19 @@ class _EditProfileViewState extends State<EditProfileView> {
                   ),
                   child: _isSaving
                       ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2),
+                  )
                       : const Text(
-                          'Simpan Profil',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                    'Simpan Profil',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 16),

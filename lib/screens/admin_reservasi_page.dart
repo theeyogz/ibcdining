@@ -3,9 +3,6 @@ import 'package:flutter/material.dart';
 import '../common.dart';
 import '../services/supabase_service.dart';
 
-// ==========================================
-// 1. MODEL DATA RESERVASI REGULAR
-// ==========================================
 
 enum AreaMeja { indoorNonSmoking, indoorSmoking, outdoor }
 
@@ -85,14 +82,11 @@ class AdminReservasiRegular {
   });
 }
 
-// ==========================================
-// 2. MODEL DATA RESERVASI EVENT
-// ==========================================
-
 enum StatusBayarEvent {
   menungguDP, // 0% DP
   dp50, // DP 50% Berhasil
   lunas100, // Lunas 100%
+  dibatalkan, // Dibatalkan (expired / dibatalkan admin)
 }
 
 extension StatusBayarEventX on StatusBayarEvent {
@@ -104,6 +98,8 @@ extension StatusBayarEventX on StatusBayarEvent {
         return 'DP 50% Berhasil';
       case StatusBayarEvent.lunas100:
         return 'Lunas (100%)';
+      case StatusBayarEvent.dibatalkan:
+        return 'Dibatalkan';
     }
   }
 
@@ -115,6 +111,8 @@ extension StatusBayarEventX on StatusBayarEvent {
         return Colors.blue;
       case StatusBayarEvent.lunas100:
         return Colors.green;
+      case StatusBayarEvent.dibatalkan:
+        return Colors.red;
     }
   }
 }
@@ -125,9 +123,9 @@ class AdminReservasiEvent {
   final String noHp;
   final String tanggal;
   final String jam;
-  final String jenisAcara; // e.g. Ulang Tahun, Gathering, Wedding
-  final String ruangan; // e.g. VIP Hall A, Ballroom
-  final String paket; // e.g. Buffet Platinum, Corporate Gold
+  final String jenisAcara;
+  final String ruangan;
+  final String paket;
   final int porsi;
   final int totalBill;
   StatusBayarEvent statusBayar;
@@ -149,13 +147,10 @@ class AdminReservasiEvent {
   });
 
   int get dpAmount => (totalBill * 0.5).round();
-  int get sisaBayar =>
-      statusBayar == StatusBayarEvent.lunas100 ? 0 : (statusBayar == StatusBayarEvent.dp50 ? dpAmount : totalBill);
+  int get sisaBayar => statusBayar == StatusBayarEvent.lunas100
+      ? 0
+      : (statusBayar == StatusBayarEvent.dp50 ? dpAmount : totalBill);
 }
-
-// ==========================================
-// 3. HALAMAN UTAMA RESERVASI ADMIN
-// ==========================================
 
 class AdminReservasiPage extends StatefulWidget {
   final String? branch;
@@ -214,7 +209,6 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     ),
   ];
 
-  // Data Sample Event
   final List<AdminReservasiEvent> _eventReservations = [
     AdminReservasiEvent(
       id: 'RSV-EVT-001',
@@ -257,13 +251,11 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     ),
   ];
 
-  // Filters
   String _searchQuery = '';
   AreaMeja? _filterArea;
   StatusRegular? _filterStatusRegular;
   StatusBayarEvent? _filterStatusEvent;
 
-  // Pagination
   int _pageRegular = 0;
   int _pageEvent = 0;
   static const int _perPage = 5;
@@ -280,7 +272,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     final minute = int.tryParse(timeParts.length > 1 ? timeParts[1] : '0') ?? 0;
     if (hour == null) return false;
 
-    final reservationTime = DateTime(parsedDate.year, parsedDate.month, parsedDate.day, hour, minute);
+    final reservationTime =
+    DateTime(parsedDate.year, parsedDate.month, parsedDate.day, hour, minute);
     final deadline = reservationTime.subtract(const Duration(minutes: 15));
 
     return DateTime.now().isAfter(deadline);
@@ -305,29 +298,65 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     super.dispose();
   }
 
+  bool _isDpDeadlineExpired(List payList, String? dpPayStatus) {
+    if (dpPayStatus == 'berhasil') return false;
+    String? rawDeadline;
+    for (final item in payList) {
+      final payMap = Map<String, dynamic>.from(item as Map);
+      final kategori =
+      (payMap['kategori_tagihan'] ?? '').toString().toUpperCase();
+      if (kategori == 'DP_50') {
+        rawDeadline = payMap['batas_waktu_bayar']?.toString();
+        break;
+      }
+      rawDeadline ??= payMap['batas_waktu_bayar']?.toString();
+    }
+    if (rawDeadline == null || rawDeadline.isEmpty) return false;
+    final deadline = DateTime.tryParse(rawDeadline);
+    if (deadline == null) return false;
+    return DateTime.now().isAfter(deadline.toLocal());
+  }
+
   Future<void> _loadFromSupabase({bool silent = false}) async {
     if (!SupabaseService.isInitialized) return;
-    if (silent && DateTime.now().difference(_lastActionTime) < const Duration(seconds: 4)) {
+    if (silent &&
+        DateTime.now().difference(_lastActionTime) < const Duration(seconds: 4)) {
       return; // Hindari race condition saat admin baru saja melakukan aksi
     }
     if (!silent) setState(() => _isLoading = true);
 
     try {
-      final rows = await SupabaseService.fetchAdminReservations(namaCabang: widget.branch);
+      final rows =
+      await SupabaseService.fetchAdminReservations(namaCabang: widget.branch);
 
       // Jika silent (auto-refresh poll), cek apakah ada perubahan data di database
       if (silent) {
-        final currentRegularSig = _regularReservations.map((r) => '${r.id}-${r.status}').toSet();
-        final currentEventSig = _eventReservations.map((e) => '${e.id}-${e.statusBayar}').toSet();
+        final currentRegularSig = _regularReservations
+            .map((r) => '${r.dbId ?? r.id}|${r.status}')
+            .toSet();
+        final currentEventSig = _eventReservations
+            .map((e) => '${e.dbId ?? e.id}|${e.statusBayar}')
+            .toSet();
 
         final fetchedRegularSig = rows
-            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() == 'regular')
-            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
+            .where((r) =>
+        (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() ==
+            'regular')
+            .map((r) =>
+        '${r['id_reservasi'] ?? r['kode_reservasi']}|${r['status_reservasi']}')
             .toSet();
+
         final fetchedEventSig = rows
-            .where((r) => (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() != 'regular')
-            .map((r) => 'RSV-${r['id_reservasi']}-${r['status_reservasi']}')
-            .toSet();
+            .where((r) =>
+        (r['jenis_reservasi'] ?? 'Regular').toString().toLowerCase() !=
+            'regular')
+            .map((r) {
+          final st = _mapEventPaymentStatus(
+            statusStr: (r['status_reservasi'] ?? '').toString(),
+            payList: (r['pembayaran'] as List?) ?? const [],
+          );
+          return '${r['id_reservasi'] ?? r['kode_reservasi']}|$st';
+        }).toSet();
 
         if (currentRegularSig.length == fetchedRegularSig.length &&
             currentRegularSig.containsAll(fetchedRegularSig) &&
@@ -345,8 +374,11 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
           final int? dbId = (r['id_reservasi'] as num?)?.toInt();
           final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
           final userMap = r['users'] as Map<String, dynamic>?;
-          final nama = userMap?['nama']?.toString() ?? r['nama_pemesan']?.toString() ?? 'Pelanggan';
-          final phone = userMap?['no_telp']?.toString() ?? r['no_hp']?.toString() ?? '-';
+          final nama = userMap?['nama']?.toString() ??
+              r['nama_pemesan']?.toString() ??
+              'Pelanggan';
+          final phone =
+              userMap?['no_telp']?.toString() ?? r['no_hp']?.toString() ?? '-';
           final tgl = r['tanggal_reservasi']?.toString() ?? '';
           final wkt = r['waktu']?.toString() ?? '';
           final code = r['kode_reservasi']?.toString() ?? 'RSV-$dbId';
@@ -355,7 +387,9 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             final areaStr = (r['area_pilihan'] ?? '').toString().toLowerCase();
             final area = areaStr.contains('smoking') && !areaStr.contains('non')
                 ? AreaMeja.indoorSmoking
-                : (areaStr.contains('outdoor') ? AreaMeja.outdoor : AreaMeja.indoorNonSmoking);
+                : (areaStr.contains('outdoor')
+                ? AreaMeja.outdoor
+                : AreaMeja.indoorNonSmoking);
             final statusStr = (r['status_reservasi'] ?? '').toString();
 
             StatusRegular status = StatusRegular.menunggu;
@@ -368,7 +402,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               if (_isPastConfirmationDeadline(tgl, wkt)) {
                 status = StatusRegular.dibatalkan;
                 if (dbId != null) {
-                  SupabaseService.updateAdminReservationStatus(dbId, 'Dibatalkan');
+                  SupabaseService.updateAdminReservationStatus(
+                      dbId, 'Dibatalkan');
                 }
               }
             }
@@ -389,28 +424,37 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             final roomObj = r['ruangan'] as Map<String, dynamic>?;
             final roomName = roomObj?['nama_ruangan']?.toString() ?? 'Ruangan VIP';
             final pkgObj = r['paket_reservasi'] as Map<String, dynamic>?;
-            final pkgName = pkgObj?['nama_paket']?.toString() ?? 'Paket Standard';
+            final pkgName =
+                pkgObj?['nama_paket']?.toString() ?? 'Paket Standard';
             final statusStr = (r['status_reservasi'] ?? '').toString();
+            final List payList = (r['pembayaran'] as List?) ?? const [];
 
-            StatusBayarEvent stBayar = StatusBayarEvent.menungguDP;
-            if (statusStr.contains('Batal') || statusStr.contains('batal')) {
-              stBayar = StatusBayarEvent.menungguDP;
-            } else if (statusStr.contains('Lunas') || statusStr.contains('100%')) {
-              stBayar = StatusBayarEvent.lunas100;
-            } else if (statusStr.contains('DP') || statusStr.contains('Aktif')) {
-              stBayar = StatusBayarEvent.dp50;
-            } else {
-              final List payList = (r['pembayaran'] as List?) ?? const [];
-              if (payList.isNotEmpty) {
-                final payMap = Map<String, dynamic>.from(payList.first as Map);
-                final rawDeadline = payMap['batas_waktu_bayar']?.toString();
-                if (rawDeadline != null && rawDeadline.isNotEmpty) {
-                  final deadline = DateTime.tryParse(rawDeadline);
-                  if (deadline != null && DateTime.now().isAfter(deadline.toLocal())) {
-                    if (dbId != null) {
-                      SupabaseService.updateAdminReservationStatus(dbId, 'Dibatalkan');
-                    }
-                  }
+            StatusBayarEvent stBayar = _mapEventPaymentStatus(
+              statusStr: statusStr,
+              payList: payList,
+            );
+
+            // Jika masih menunggu DP dan batas waktu pembayaran sudah lewat -> otomatis batal
+            if (stBayar == StatusBayarEvent.menungguDP) {
+              String? dpPayStatus;
+              for (final item in payList) {
+                final payMap = Map<String, dynamic>.from(item as Map);
+                final kategori =
+                (payMap['kategori_tagihan'] ?? '').toString().toUpperCase();
+                if (kategori == 'DP_50') {
+                  dpPayStatus =
+                      payMap['status_pembayaran']?.toString().toLowerCase();
+                  break;
+                }
+                dpPayStatus ??=
+                    payMap['status_pembayaran']?.toString().toLowerCase();
+              }
+
+              if (_isDpDeadlineExpired(payList, dpPayStatus)) {
+                stBayar = StatusBayarEvent.dibatalkan;
+                if (dbId != null) {
+                  SupabaseService.updateAdminReservationStatus(
+                      dbId, 'Dibatalkan');
                 }
               }
             }
@@ -424,7 +468,10 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               jenisAcara: r['jenis_acara']?.toString() ?? 'Private Event',
               ruangan: roomName,
               paket: pkgName,
-              porsi: ((r['jumlah_porsi'] as num?) ?? (r['jumlah_tamu'] as num?) ?? 30).toInt(),
+              porsi: ((r['jumlah_porsi'] as num?) ??
+                  (r['jumlah_tamu'] as num?) ??
+                  30)
+                  .toInt(),
               totalBill: ((r['total_estimasi'] as num?) ?? 0).toInt(),
               statusBayar: stBayar,
               dbId: dbId,
@@ -432,6 +479,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
           }
         }
 
+        if (!mounted) return;
         setState(() {
           _regularReservations.clear();
           _regularReservations.addAll(fetchedRegular);
@@ -444,6 +492,45 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     } finally {
       if (!silent && mounted) setState(() => _isLoading = false);
     }
+  }
+
+  StatusBayarEvent _mapEventPaymentStatus({
+    required String statusStr,
+    required List payList,
+  }) {
+    final statusLower = statusStr.toLowerCase();
+    String? dpPayStatus;
+
+    for (final item in payList) {
+      final payMap = Map<String, dynamic>.from(item as Map);
+      final kategori =
+      (payMap['kategori_tagihan'] ?? '').toString().toUpperCase();
+      if (kategori == 'DP_50') {
+        dpPayStatus = payMap['status_pembayaran']?.toString().toLowerCase();
+        break;
+      }
+      dpPayStatus ??= payMap['status_pembayaran']?.toString().toLowerCase();
+    }
+
+    if (statusLower.contains('batal')) {
+      return StatusBayarEvent.dibatalkan;
+    }
+    if (statusLower.contains('lunas') || statusLower.contains('100%')) {
+      return StatusBayarEvent.lunas100;
+    }
+    // Saat masih menunggu DP dan pembayaran DP_50 belum 'berhasil', tampilkan Menunggu DP (0%)
+    if (statusLower.contains('menunggu dp') && dpPayStatus != 'berhasil') {
+      return StatusBayarEvent.menungguDP;
+    }
+    // Setelah klik Bayar (pembayaran DP_50 'berhasil' atau status 'Reservasi Aktif' / 'DP 50%')
+    if (dpPayStatus == 'berhasil' ||
+        statusLower.contains('dp 50') ||
+        statusLower.contains('dp50') ||
+        statusLower.contains('aktif')) {
+      return StatusBayarEvent.dp50;
+    }
+
+    return StatusBayarEvent.menungguDP;
   }
 
   List<AdminReservasiRegular> get _filteredRegular {
@@ -531,7 +618,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Konfirmasi pelunasan sisa pembayaran untuk acara:'),
+            const Text('Konfirmasi pelunasan sisa pembayaran untuk acara:'),
             const SizedBox(height: 8),
             Text('• Acara: ${e.jenisAcara}',
                 style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -557,13 +644,15 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               foregroundColor: Colors.white,
             ),
             onPressed: () async {
+              _lastActionTime = DateTime.now();
               setState(() {
                 e.statusBayar = StatusBayarEvent.lunas100;
               });
               Navigator.pop(ctx);
 
               if (e.dbId != null) {
-                await SupabaseService.updateAdminEventPaymentStatus(e.dbId!, 'Lunas (100%)');
+                await SupabaseService.updateAdminEventPaymentStatus(
+                    e.dbId!, 'Lunas (100%)');
               }
 
               if (!mounted) return;
@@ -583,6 +672,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   }
 
   Future<void> _bebaskanRuanganEvent(AdminReservasiEvent e) async {
+    _lastActionTime = DateTime.now();
     setState(() {
       _eventReservations.removeWhere((item) => item.id == e.id);
     });
@@ -602,12 +692,16 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   }
 
   void _batalkanEvent(AdminReservasiEvent e) {
+    final bool sudahDp = e.statusBayar == StatusBayarEvent.dp50;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Batalkan Reservasi Event'),
         content: Text(
-            'Apakah Anda yakin ingin membatalkan reservasi event ${e.id} (${e.jenisAcara})? Ruangan ${e.ruangan} akan kembali bebas & tersedia.'),
+          sudahDp
+              ? 'Reservasi event ${e.id} (${e.jenisAcara}) sudah berstatus DP 50% Berhasil (${rupiah(e.dpAmount)}). Apakah Anda yakin ingin membatalkannya secara mandiri? Ruangan ${e.ruangan} akan kembali bebas & tersedia.'
+              : 'Apakah Anda yakin ingin membatalkan reservasi event ${e.id} (${e.jenisAcara})? Ruangan ${e.ruangan} akan kembali bebas & tersedia.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -619,13 +713,15 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               foregroundColor: Colors.white,
             ),
             onPressed: () async {
+              _lastActionTime = DateTime.now();
               setState(() {
-                _eventReservations.removeWhere((item) => item.id == e.id);
+                e.statusBayar = StatusBayarEvent.dibatalkan;
               });
               Navigator.pop(ctx);
 
               if (e.dbId != null) {
-                await SupabaseService.updateAdminReservationStatus(e.dbId!, 'Dibatalkan');
+                await SupabaseService.updateAdminReservationStatus(
+                    e.dbId!, 'Dibatalkan');
               }
 
               if (!mounted) return;
@@ -690,7 +786,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                     ),
                     if (widget.branch != null)
                       Chip(
-                        avatar: const Icon(Icons.location_on, size: 16, color: kGreen),
+                        avatar: const Icon(Icons.location_on,
+                            size: 16, color: kGreen),
                         label: Text(
                           widget.branch!,
                           style: const TextStyle(fontSize: 12, color: kGreen),
@@ -706,8 +803,12 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                   indicatorColor: kGreen,
                   labelStyle: TextStyle(fontWeight: FontWeight.bold),
                   tabs: [
-                    Tab(icon: Icon(Icons.table_restaurant), text: 'Reservasi Regular'),
-                    Tab(icon: Icon(Icons.celebration), text: 'Reservasi Event'),
+                    Tab(
+                        icon: Icon(Icons.table_restaurant),
+                        text: 'Reservasi Regular'),
+                    Tab(
+                        icon: Icon(Icons.celebration),
+                        text: 'Reservasi Event'),
                   ],
                 ),
               ],
@@ -719,7 +820,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
             child: TextField(
               decoration: InputDecoration(
-                hintText: 'Cari pemesan, no. reservasi, jenis acara, atau meja...',
+                hintText:
+                'Cari pemesan, no. reservasi, jenis acara, atau meja...',
                 prefixIcon: const Icon(Icons.search),
                 filled: true,
                 fillColor: Colors.white,
@@ -752,10 +854,13 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
 
   Widget _buildSlotCapacityBannerRegular() {
     final totalTamuTerisi = _regularReservations
-        .where((r) => r.status == StatusRegular.menunggu || r.status == StatusRegular.ditempati)
+        .where((r) =>
+    r.status == StatusRegular.menunggu ||
+        r.status == StatusRegular.ditempati)
         .fold<int>(0, (sum, r) => sum + r.jumlahTamu);
-    const totalKapasitasKursi = 60;
-    final sisaSlotOrang = (totalKapasitasKursi - totalTamuTerisi).clamp(0, totalKapasitasKursi);
+    const totalKapasitasKursi = 45;
+    final sisaSlotOrang =
+    (totalKapasitasKursi - totalTamuTerisi).clamp(0, totalKapasitasKursi);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
@@ -777,7 +882,10 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                   const TextSpan(text: 'Sisa Slot Orang Hari Ini: '),
                   TextSpan(
                     text: '$sisaSlotOrang Slot ',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.green),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Colors.green),
                   ),
                   TextSpan(
                     text: '(Terisi $totalTamuTerisi dari $totalKapasitasKursi Orang)',
@@ -793,7 +901,10 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
   }
 
   Widget _buildSlotCapacityBannerEvent() {
-    final activeRooms = _eventReservations.map((e) => e.ruangan).toList();
+    final activeRooms = _eventReservations
+        .where((e) => e.statusBayar != StatusBayarEvent.dibatalkan)
+        .map((e) => e.ruangan)
+        .toList();
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
@@ -842,7 +953,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     final pageItems = start >= list.length
         ? <AdminReservasiRegular>[]
         : list.sublist(start, (start + _perPage).clamp(0, list.length));
-    final pageCount = (list.length / _perPage).ceil() == 0 ? 1 : (list.length / _perPage).ceil();
+    final pageCount =
+    (list.length / _perPage).ceil() == 0 ? 1 : (list.length / _perPage).ceil();
 
     return Column(
       children: [
@@ -853,7 +965,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
           child: Row(
             children: [
-              const Text('Area: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              const Text('Area: ',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               FilterChip(
                 label: const Text('Semua'),
                 selected: _filterArea == null,
@@ -870,7 +983,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
                   ),
                 ),
               const SizedBox(width: 12),
-              const Text('Status: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              const Text('Status: ',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               FilterChip(
                 label: const Text('Semua'),
                 selected: _filterStatusRegular == null,
@@ -892,28 +1006,31 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
 
         // DataTable Regular
         Expanded(
-          child: pageItems.isEmpty
-              ? const Center(child: Text('Tidak ada reservasi regular ditemukan'))
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : (pageItems.isEmpty
+              ? const Center(
+              child: Text('Tidak ada reservasi regular ditemukan'))
               : SingleChildScrollView(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: DataTable(
-                      dataRowMinHeight: 60,
-                      dataRowMaxHeight: 75,
-                      columns: const [
-                        DataColumn(label: Text('ID / Meja')),
-                        DataColumn(label: Text('Pelanggan')),
-                        DataColumn(label: Text('Tanggal & Jam')),
-                        DataColumn(label: Text('Area Meja')),
-                        DataColumn(label: Text('Tamu')),
-                        DataColumn(label: Text('Status')),
-                        DataColumn(label: Text('Aksi Resepsionis')),
-                      ],
-                      rows: pageItems.map(_buildRegularRow).toList(),
-                    ),
-                  ),
-                ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: DataTable(
+                dataRowMinHeight: 60,
+                dataRowMaxHeight: 75,
+                columns: const [
+                  DataColumn(label: Text('ID / Meja')),
+                  DataColumn(label: Text('Pelanggan')),
+                  DataColumn(label: Text('Tanggal & Jam')),
+                  DataColumn(label: Text('Area Meja')),
+                  DataColumn(label: Text('Tamu')),
+                  DataColumn(label: Text('Status')),
+                  DataColumn(label: Text('Aksi Resepsionis')),
+                ],
+                rows: pageItems.map(_buildRegularRow).toList(),
+              ),
+            ),
+          )),
         ),
 
         // Pagination
@@ -923,8 +1040,9 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                onPressed:
-                    _pageRegular > 0 ? () => setState(() => _pageRegular--) : null,
+                onPressed: _pageRegular > 0
+                    ? () => setState(() => _pageRegular--)
+                    : null,
                 icon: const Icon(Icons.chevron_left),
               ),
               Text('Halaman ${_pageRegular + 1} dari $pageCount'),
@@ -955,7 +1073,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(r.namaPelanggan, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(r.namaPelanggan,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
           Text(r.noHp, style: const TextStyle(fontSize: 11, color: kMuted)),
         ],
       )),
@@ -988,37 +1107,43 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
       DataCell(
         r.status == StatusRegular.menunggu
             ? ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                ),
-                icon: const Icon(Icons.check_circle_outline, size: 16),
-                label: const Text('Konfirmasi Ditempati'),
-                onPressed: () => _konfirmasiDitempati(r),
-              )
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.green,
+            foregroundColor: Colors.white,
+            padding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          ),
+          icon: const Icon(Icons.check_circle_outline, size: 16),
+          label: const Text('Konfirmasi Ditempati'),
+          onPressed: () => _konfirmasiDitempati(r),
+        )
             : (r.status == StatusRegular.ditempati
-                ? ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    ),
-                    icon: const Icon(Icons.exit_to_app, size: 16),
-                    label: const Text('Selesai & Kosongkan Meja'),
-                    onPressed: () => _konfirmasiSelesai(r),
-                  )
-                : Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text(
-                      'Otomatis Dibatalkan (H-15)',
-                      style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold),
-                    ),
-                  )),
+            ? ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.blue,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(
+                horizontal: 12, vertical: 6),
+          ),
+          icon: const Icon(Icons.exit_to_app, size: 16),
+          label: const Text('Selesai & Kosongkan Meja'),
+          onPressed: () => _konfirmasiSelesai(r),
+        )
+            : Container(
+          padding:
+          const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.red.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Text(
+            'Otomatis Dibatalkan (H-15)',
+            style: TextStyle(
+                fontSize: 11,
+                color: Colors.red,
+                fontWeight: FontWeight.bold),
+          ),
+        )),
       ),
     ]);
   }
@@ -1033,7 +1158,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
     final pageItems = start >= list.length
         ? <AdminReservasiEvent>[]
         : list.sublist(start, (start + _perPage).clamp(0, list.length));
-    final pageCount = (list.length / _perPage).ceil() == 0 ? 1 : (list.length / _perPage).ceil();
+    final pageCount =
+    (list.length / _perPage).ceil() == 0 ? 1 : (list.length / _perPage).ceil();
 
     return Column(
       children: [
@@ -1067,28 +1193,31 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
 
         // DataTable Event
         Expanded(
-          child: pageItems.isEmpty
-              ? const Center(child: Text('Tidak ada reservasi event ditemukan'))
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : (pageItems.isEmpty
+              ? const Center(
+              child: Text('Tidak ada reservasi event ditemukan'))
               : SingleChildScrollView(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: DataTable(
-                      dataRowMinHeight: 60,
-                      dataRowMaxHeight: 75,
-                      columns: const [
-                        DataColumn(label: Text('ID / Pemesan')),
-                        DataColumn(label: Text('Jenis Acara & Ruangan')),
-                        DataColumn(label: Text('Paket & Porsi')),
-                        DataColumn(label: Text('Total Bill')),
-                        DataColumn(label: Text('Status Pembayaran')),
-                        DataColumn(label: Text('Aksi Resepsionis')),
-                        DataColumn(label: Text('Detail')),
-                      ],
-                      rows: pageItems.map(_buildEventRow).toList(),
-                    ),
-                  ),
-                ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: DataTable(
+                dataRowMinHeight: 60,
+                dataRowMaxHeight: 75,
+                columns: const [
+                  DataColumn(label: Text('ID / Pemesan')),
+                  DataColumn(label: Text('Jenis Acara & Ruangan')),
+                  DataColumn(label: Text('Paket & Porsi')),
+                  DataColumn(label: Text('Total Bill')),
+                  DataColumn(label: Text('Status Pembayaran')),
+                  DataColumn(label: Text('Aksi Resepsionis')),
+                  DataColumn(label: Text('Detail')),
+                ],
+                rows: pageItems.map(_buildEventRow).toList(),
+              ),
+            ),
+          )),
         ),
 
         // Pagination
@@ -1099,7 +1228,7 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             children: [
               IconButton(
                 onPressed:
-                    _pageEvent > 0 ? () => setState(() => _pageEvent--) : null,
+                _pageEvent > 0 ? () => setState(() => _pageEvent--) : null,
                 icon: const Icon(Icons.chevron_left),
               ),
               Text('Halaman ${_pageEvent + 1} dari $pageCount'),
@@ -1123,7 +1252,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(e.id, style: const TextStyle(fontSize: 11, color: kMuted)),
-          Text(e.namaPemesan, style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(e.namaPemesan,
+              style: const TextStyle(fontWeight: FontWeight.bold)),
           Text(e.noHp, style: const TextStyle(fontSize: 11, color: kMuted)),
         ],
       )),
@@ -1131,12 +1261,14 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(e.jenisAcara, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(e.jenisAcara,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
           Text('${e.ruangan} • ${e.tanggal}'),
         ],
       )),
       DataCell(Text('${e.paket}\n${e.porsi} Porsi')),
-      DataCell(Text(rupiah(e.totalBill), style: const TextStyle(fontWeight: FontWeight.bold))),
+      DataCell(Text(rupiah(e.totalBill),
+          style: const TextStyle(fontWeight: FontWeight.bold))),
       DataCell(
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1174,11 +1306,13 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
           children: [
             const Text(
               'Menunggu DP (0%)',
-              style: TextStyle(color: kMuted, fontStyle: FontStyle.italic, fontSize: 12),
+              style: TextStyle(
+                  color: kMuted, fontStyle: FontStyle.italic, fontSize: 12),
             ),
             const SizedBox(width: 4),
             IconButton(
-              icon: const Icon(Icons.cancel_outlined, color: Colors.red, size: 18),
+              icon: const Icon(Icons.cancel_outlined,
+                  color: Colors.red, size: 18),
               tooltip: 'Batalkan Event',
               onPressed: () => _batalkanEvent(e),
             ),
@@ -1192,7 +1326,8 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: kGreen,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               ),
               icon: const Icon(Icons.verified, size: 16),
               label: const Text('Update Ke Lunas 100%'),
@@ -1200,23 +1335,50 @@ class _AdminReservasiPageState extends State<AdminReservasiPage> {
             ),
             const SizedBox(width: 4),
             IconButton(
-              icon: const Icon(Icons.cancel_outlined, color: Colors.red, size: 20),
-              tooltip: 'Batalkan Event',
+              icon: const Icon(Icons.cancel_outlined,
+                  color: Colors.red, size: 20),
+              tooltip: 'Batalkan Event (Mandiri)',
               onPressed: () => _batalkanEvent(e),
             ),
           ],
         );
 
       case StatusBayarEvent.lunas100:
-        return ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.blue,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        return Row(
+          children: [
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue,
+                foregroundColor: Colors.white,
+                padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              ),
+              icon: const Icon(Icons.check_circle_outline, size: 16),
+              label: const Text('Selesai'),
+              onPressed: () => _bebaskanRuanganEvent(e),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              icon: const Icon(Icons.cancel_outlined,
+                  color: Colors.red, size: 20),
+              tooltip: 'Batalkan Event (Mandiri)',
+              onPressed: () => _batalkanEvent(e),
+            ),
+          ],
+        );
+
+      case StatusBayarEvent.dibatalkan:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.red.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
           ),
-          icon: const Icon(Icons.check_circle_outline, size: 16),
-          label: const Text('Selesai'),
-          onPressed: () => _bebaskanRuanganEvent(e),
+          child: const Text(
+            'Dibatalkan',
+            style: TextStyle(
+                fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold),
+          ),
         );
     }
   }
@@ -1252,13 +1414,13 @@ class _DetailEventSheet extends StatelessWidget {
                   Text(
                     event.id,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: kGreen,
-                        ),
+                      fontWeight: FontWeight.bold,
+                      color: kGreen,
+                    ),
                   ),
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     decoration: BoxDecoration(
                       color: event.statusBayar.color.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(20),
@@ -1289,16 +1451,23 @@ class _DetailEventSheet extends StatelessWidget {
                     const Text('Rincian Pembayaran Event:',
                         style: TextStyle(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
-                    _rowPrice('Total Bill Acara', rupiah(event.totalBill), isBold: true),
+                    _rowPrice('Total Bill Acara', rupiah(event.totalBill),
+                        isBold: true),
                     _rowPrice('DP 50% Required', rupiah(event.dpAmount)),
                     _rowPrice(
                         'Status DP 50%',
-                        event.statusBayar != StatusBayarEvent.menungguDP
+                        event.statusBayar == StatusBayarEvent.dp50 ||
+                            event.statusBayar == StatusBayarEvent.lunas100
                             ? 'LUNAS (Sudah Diterima)'
-                            : 'BELUM DIBAYAR',
-                        color: event.statusBayar != StatusBayarEvent.menungguDP
+                            : (event.statusBayar == StatusBayarEvent.dibatalkan
+                            ? 'DIBATALKAN'
+                            : 'BELUM DIBAYAR'),
+                        color: event.statusBayar == StatusBayarEvent.dp50 ||
+                            event.statusBayar == StatusBayarEvent.lunas100
                             ? Colors.green
-                            : Colors.orange),
+                            : (event.statusBayar == StatusBayarEvent.dibatalkan
+                            ? Colors.red
+                            : Colors.orange)),
                     _rowPrice('Sisa Pelunasan (50%)', rupiah(event.sisaBayar),
                         isBold: true, color: kGreen),
                   ],
@@ -1312,7 +1481,8 @@ class _DetailEventSheet extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.red,
                         side: const BorderSide(color: Colors.red),
-                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 14, horizontal: 16),
                       ),
                       icon: const Icon(Icons.cancel_outlined),
                       label: const Text('Batalkan'),
@@ -1333,23 +1503,52 @@ class _DetailEventSheet extends StatelessWidget {
                     ),
                   ],
                 )
-              else if (event.statusBayar == StatusBayarEvent.lunas100)
+              else if (event.statusBayar == StatusBayarEvent.menungguDP)
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue,
-                      foregroundColor: Colors.white,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: const BorderSide(color: Colors.red),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('Selesai'),
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onUpdateLunas();
-                    },
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('Batalkan Reservasi Event'),
+                    onPressed: onBatalkan,
                   ),
-                ),
+                )
+              else if (event.statusBayar == StatusBayarEvent.lunas100)
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          side: const BorderSide(color: Colors.red),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 14, horizontal: 16),
+                        ),
+                        icon: const Icon(Icons.cancel_outlined),
+                        label: const Text('Batalkan'),
+                        onPressed: onBatalkan,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.blue,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          icon: const Icon(Icons.check_circle_outline),
+                          label: const Text('Selesai'),
+                          onPressed: () {
+                            Navigator.pop(context);
+                            onUpdateLunas();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
             ],
           ),
         );
@@ -1365,18 +1564,21 @@ class _DetailEventSheet extends StatelessWidget {
         children: [
           SizedBox(
             width: 160,
-            child: Text(label, style: const TextStyle(color: kMuted, fontSize: 13)),
+            child:
+            Text(label, style: const TextStyle(color: kMuted, fontSize: 13)),
           ),
           Expanded(
             child: Text(value,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                style:
+                const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           ),
         ],
       ),
     );
   }
 
-  Widget _rowPrice(String label, String price, {bool isBold = false, Color? color}) {
+  Widget _rowPrice(String label, String price,
+      {bool isBold = false, Color? color}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
