@@ -119,8 +119,9 @@ CREATE TABLE IF NOT EXISTS pickup (
     tanggal TIMESTAMPTZ DEFAULT NOW(),
     waktu_pickup TIME NOT NULL,
     total_harga INT NOT NULL DEFAULT 0 CHECK (total_harga >= 0),
-    status VARCHAR(30) DEFAULT 'Pesanan disiapkan' CHECK (
+    status VARCHAR(30) DEFAULT 'Menunggu Pembayaran' CHECK (
         status IN (
+            'Menunggu Pembayaran',
             'Pesanan disiapkan',
             'Pesanan siap diambil',
             'Pesanan diambil',
@@ -231,3 +232,8 @@ ALTER TABLE keranjang DISABLE ROW LEVEL SECURITY;
 ALTER TABLE pickup DISABLE ROW LEVEL SECURITY;
 ALTER TABLE detail_pickup DISABLE ROW LEVEL SECURITY;
 ALTER TABLE pembayaran DISABLE ROW LEVEL SECURITY;
+
+-- PERMISSION UNTUK SUPABASE STORAGE BUCKET (avatars)
+DROP POLICY IF EXISTS "Allow All Avatars Storage" ON storage.objects;
+CREATE POLICY "Allow All Avatars Storage" ON storage.objects
+FOR ALL USING (bucket_id = 'avatars') WITH CHECK (bucket_id = 'avatars');

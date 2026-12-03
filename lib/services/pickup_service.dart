@@ -56,7 +56,7 @@ class PickupDb {
   static const String bBatas = 'batas_waktu_bayar';
   static const String bStatus = 'status_pembayaran';
   static const String bCreated = 'created_at';
-  static const String kategoriPickup = 'Pickup';
+  static const String kategoriPickup = 'Pickup_Full';
 
   // ---------- kolom keranjang ----------
   static const String kUser = 'id_user';
@@ -65,7 +65,7 @@ class PickupDb {
   static const String? kCatatan = 'catatan';
 
   // ---------- nilai status pesanan (kolom pickup.status) ----------
-  static const String sMenunggu = 'Menunggu pembayaran';
+  static const String sMenunggu = 'Menunggu Pembayaran';
   static const String sDiproses = 'Pesanan disiapkan';
   static const String sSiap = 'Pesanan siap diambil';
   static const String sDiambil = 'Pesanan diambil';
@@ -73,9 +73,9 @@ class PickupDb {
   static const String sBatal = 'Dibatalkan';
 
   // ---------- nilai status pembayaran (kolom pembayaran.status_pembayaran) ----------
-  static const String bsMenunggu = 'Menunggu';
-  static const String bsLunas = 'Lunas';
-  static const String bsBatal = 'Dibatalkan';
+  static const String bsMenunggu = 'Pending';
+  static const String bsLunas = 'Berhasil';
+  static const String bsBatal = 'Gagal';
 }
 
 /// Error dengan pesan yang aman ditampilkan langsung ke pengguna.
@@ -98,9 +98,14 @@ OrderStatus statusFromDb(String? raw) {
     return OrderStatus.dibatalkan;
   }
   if (s.contains('menunggu')) return OrderStatus.menungguPembayaran;
-  if (s.contains('siap')) return OrderStatus.siapDiambil;
-  if (s.contains('selesai') || s.contains('diambil')) {
+  if (s.contains('selesai') || s.contains('pesanan diambil') || s == 'diambil' || s == 'selesai') {
     return OrderStatus.diambil;
+  }
+  if (s.contains('siap diambil') || s == 'pesanan siap diambil') {
+    return OrderStatus.siapDiambil;
+  }
+  if (s.contains('disiapkan') || s.contains('diproses')) {
+    return OrderStatus.diproses;
   }
   return OrderStatus.diproses;
 }
@@ -219,9 +224,8 @@ class PickupService {
     await _restoreCart();
 
     cartController.addListener(_onCartChanged);
-    // Pemeriksaan status dari admin (polling) ditunda sampai halaman admin
-    // Yoga siap. Aktifkan lagi dengan:
-    // _poll = Timer.periodic(const Duration(seconds: 6), (_) => _pollStatuses());
+    // Polling pemeriksaan status terbaru dari admin (tiap 5 detik)
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) => _pollStatuses());
   }
 
   /// Dipanggil saat logout: berhenti sinkron dan bersihkan data akun lama.
