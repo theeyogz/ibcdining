@@ -77,12 +77,30 @@ class _AuthGateState extends State<AuthGate> {
             return null; // sukses
           } else if (role == 'Resepsionis' || role == 'Staff') {
             // Role Admin Cabang / Resepsionis
+            String branchName = 'IBC Jemursari-Surabaya';
+            if (cleanEmail.contains('cipete')) {
+              branchName = 'IBC Cipete-Jakarta';
+            } else if (cleanEmail.contains('indragiri')) {
+              branchName = 'IBC Indragiri-Surabaya';
+            } else if (cleanEmail.contains('manyar')) {
+              branchName = 'IBC Manyar Kartoarjo-Surabaya';
+            } else {
+              for (final b in ibcBranches) {
+                final token = b.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+                final emailToken = cleanEmail.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+                if (emailToken.contains(token) || token.contains(emailToken.replaceAll('admin', ''))) {
+                  branchName = b;
+                  break;
+                }
+              }
+            }
+
             setState(() {
               _currentAdmin = AdminAccount(
                 email: cleanEmail,
                 password: password,
                 role: AdminRole.cabang,
-                branch: 'IBC Jemursari-Surabaya',
+                branch: branchName,
               );
             });
             return null; // sukses

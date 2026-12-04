@@ -689,6 +689,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   List<Map<String, dynamic>> _recentReservations = [];
   Map<String, dynamic> _areaCapacityData = {};
   List<dynamic> _activeEvents = [];
+  List<dynamic> _roomStatuses = [];
   bool _isLoading = false;
 
   @override
@@ -726,6 +727,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             _recentReservations = [];
             _areaCapacityData = {};
             _activeEvents = [];
+            _roomStatuses = [];
           });
         }
         return;
@@ -761,6 +763,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               capData['areas'] as Map<String, dynamic>? ?? {};
 
           _activeEvents = capData['events'] as List<dynamic>? ?? [];
+          _roomStatuses = capData['rooms'] as List<dynamic>? ?? [];
         });
       }
     } catch (e) {
@@ -996,9 +999,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
   List<Widget> _buildAreaStatusTiles() {
     final defaultAreas = {
-      'Indoor Non-Smoking': {'total': 40, 'terisi': 0},
-      'Indoor Smoking': {'total': 20, 'terisi': 0},
-      'Outdoor Garden': {'total': 30, 'terisi': 0},
+      'Indoor Non-Smoking': {'total': 20, 'terisi': 0},
+      'Indoor Smoking': {'total': 10, 'terisi': 0},
+      'Outdoor Garden': {'total': 15, 'terisi': 0},
     };
 
     final areasToUse =
@@ -1028,7 +1031,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       );
     });
 
-    if (_activeEvents.isEmpty) {
+    if (_roomStatuses.isNotEmpty) {
+      for (final rm in _roomStatuses) {
+        final rmMap = rm as Map<String, dynamic>;
+        tiles.add(
+          _areaStatusTile(
+            rmMap['roomName']?.toString() ?? 'Ruangan VIP',
+            rmMap['status']?.toString() ?? 'Bebas / Tersedia',
+            rmMap['info']?.toString() ?? '-',
+            Icons.meeting_room,
+          ),
+        );
+      }
+    } else if (_activeEvents.isEmpty) {
       tiles.add(
         _areaStatusTile(
           'VIP Hall Room A',

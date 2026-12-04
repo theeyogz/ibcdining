@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -945,6 +944,13 @@ class SupabaseService {
     return result;
   }
 
+  static String _normalizeAreaKey(String? raw) {
+    final s = (raw ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+    if (s.contains('outdoor')) return 'Outdoor';
+    if (s.contains('smoking') && !s.contains('non')) return 'Indoor (Smoking)';
+    return 'Indoor (Non-Smoking)';
+  }
+
   static Future<Map<String, dynamic>> fetchAreaAndRoomCapacityStatus(int idCabang) async {
     if (!isInitialized) return {};
 
@@ -961,17 +967,23 @@ class SupabaseService {
       };
 
       for (final m in mejaRows) {
-        final area = m['area_meja']?.toString() ?? 'Indoor (Non-Smoking)';
+        final rawArea = m['area_meja']?.toString();
+        final normKey = _normalizeAreaKey(rawArea);
         final cap = ((m['kapasitas'] as num?) ?? 4).toInt();
-        totalCapacityByArea[area] = (totalCapacityByArea[area] ?? 0) + cap;
+        totalCapacityByArea[normKey] = (totalCapacityByArea[normKey] ?? 0) + cap;
       }
+
+      final ruanganRows = await client
+          .from('ruangan')
+          .select('id_ruangan, nama_ruangan')
+          .eq('id_cabang', idCabang);
 
       final now = DateTime.now();
       final todayStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
       final rsvRows = await client
           .from('reservasi')
-          .select('area_pilihan, jumlah_tamu, jenis_reservasi, status_reservasi, ruangan(nama_ruangan), waktu')
+          .select('area_pilihan, jumlah_tamu, jenis_reservasi, status_reservasi, id_ruangan, ruangan(id_ruangan, nama_ruangan), waktu')
           .eq('id_cabang', idCabang)
           .eq('tanggal_reservasi', todayStr)
           .neq('status_reservasi', 'Dibatalkan')
@@ -983,41 +995,90 @@ class SupabaseService {
         'Outdoor': 0,
       };
 
-      final List<Map<String, dynamic>> activeEvents = [];
+      final Map<int, String> bookedRoomsToday = {};
+      final List<Map<String, dynamic>> unmappedActiveEvents = [];
 
       for (final r in rsvRows) {
         final jenis = (r['jenis_reservasi'] ?? 'Regular').toString();
         if (jenis.toLowerCase() == 'regular') {
-          final area = r['area_pilihan']?.toString() ?? 'Indoor (Non-Smoking)';
+          final rawArea = r['area_pilihan']?.toString();
+          final normKey = _normalizeAreaKey(rawArea);
           final tamu = ((r['jumlah_tamu'] as num?) ?? 0).toInt();
-          usedGuestsByArea[area] = (usedGuestsByArea[area] ?? 0) + tamu;
+          usedGuestsByArea[normKey] = (usedGuestsByArea[normKey] ?? 0) + tamu;
         } else {
-          final roomObj = r['ruangan'] as Map<String, dynamic>?;
-          final roomName = roomObj?['nama_ruangan']?.toString() ?? 'Ruangan VIP';
+          final roomId = (r['id_ruangan'] as num?)?.toInt();
           final waktu = r['waktu']?.toString() ?? '18:00';
-          activeEvents.add({
+          final formattedWaktu = waktu.length >= 5 ? waktu.substring(0, 5) : waktu;
+          if (roomId != null) {
+            bookedRoomsToday[roomId] = formattedWaktu;
+          } else {
+            final roomObj = r['ruangan'] as Map<String, dynamic>?;
+            final roomName = roomObj?['nama_ruangan']?.toString() ?? 'Ruangan VIP';
+            unmappedActiveEvents.add({
+              'roomName': roomName,
+              'status': 'Dipesan (Event)',
+              'info': formattedWaktu,
+            });
+          }
+        }
+      }
+
+      final List<Map<String, dynamic>> roomStatuses = [];
+      for (final rm in ruanganRows) {
+        final roomId = (rm['id_ruangan'] as num?)?.toInt();
+        final roomName = rm['nama_ruangan']?.toString() ?? 'Ruangan VIP';
+        if (roomName.toLowerCase().contains('ballroom')) continue;
+
+        if (roomId != null && bookedRoomsToday.containsKey(roomId)) {
+          roomStatuses.add({
             'roomName': roomName,
-            'waktu': waktu.length >= 5 ? waktu.substring(0, 5) : waktu,
+            'status': 'Dipesan (Event)',
+            'info': bookedRoomsToday[roomId]!,
+          });
+        } else {
+          roomStatuses.add({
+            'roomName': roomName,
+            'status': 'Bebas / Tersedia',
+            'info': '-',
           });
         }
       }
 
+      for (final un in unmappedActiveEvents) {
+        if (!un['roomName'].toString().toLowerCase().contains('ballroom') &&
+            !roomStatuses.any((rs) => rs['roomName'] == un['roomName'])) {
+          roomStatuses.add(un);
+        }
+      }
+
+      if (roomStatuses.isEmpty) {
+        roomStatuses.add({
+          'roomName': 'VIP Hall Room A',
+          'status': 'Bebas / Tersedia',
+          'info': '-',
+        });
+      }
+
+      final int totalIndoorNon = totalCapacityByArea['Indoor (Non-Smoking)']!;
+      final int totalIndoorSmk = totalCapacityByArea['Indoor (Smoking)']!;
+      final int totalOutdoor = totalCapacityByArea['Outdoor']!;
+
       return {
         'areas': {
           'Indoor Non-Smoking': {
-            'total': totalCapacityByArea['Indoor (Non-Smoking)']! > 0 ? totalCapacityByArea['Indoor (Non-Smoking)']! : 40,
+            'total': totalIndoorNon,
             'terisi': usedGuestsByArea['Indoor (Non-Smoking)']!,
           },
           'Indoor Smoking': {
-            'total': totalCapacityByArea['Indoor (Smoking)']! > 0 ? totalCapacityByArea['Indoor (Smoking)']! : 20,
+            'total': totalIndoorSmk,
             'terisi': usedGuestsByArea['Indoor (Smoking)']!,
           },
           'Outdoor Garden': {
-            'total': totalCapacityByArea['Outdoor']! > 0 ? totalCapacityByArea['Outdoor']! : 30,
+            'total': totalOutdoor,
             'terisi': usedGuestsByArea['Outdoor']!,
           },
         },
-        'events': activeEvents,
+        'rooms': roomStatuses,
       };
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchAreaAndRoomCapacityStatus: $e');
@@ -1027,12 +1088,21 @@ class SupabaseService {
 
   /// Mencari id cabang berdasarkan nama. Kalau belum ada, dibuat otomatis.
   /// Mengembalikan null kalau gagal (TIDAK lagi fallback ke cabang 1).
+  static const int _cipeteBranchId = 2;
+
   static Future<int?> resolveBranchId(String branchName) async {
     if (!isInitialized) return null;
 
     try {
       final cleanName = branchName.trim();
-      final existing = await client
+
+      // Cabang IBC Cipete-Jakarta dipetakan langsung ke id_cabang = 2
+      // (tempat baris meja AREA-IN / AREA-OD / AREA-SM berada di Supabase).
+      final isCipete = cleanName.toLowerCase().contains('cipete');
+
+      final existing = isCipete
+          ? {'id_cabang': _cipeteBranchId}
+          : await client
           .from('cabang')
           .select('id_cabang')
           .ilike('nama_cabang', cleanName)
@@ -1055,24 +1125,8 @@ class SupabaseService {
         branchId = (inserted['id_cabang'] as num).toInt();
       }
 
-      // Auto-seed default tables (meja) and rooms (ruangan) if not present for this branch
+      // Auto-seed default rooms (ruangan) and menu if not present for this branch
       try {
-        final mejaCheck = await client
-            .from('meja')
-            .select('id_meja')
-            .eq('id_cabang', branchId)
-            .limit(1)
-            .maybeSingle();
-
-        if (mejaCheck == null) {
-          await client.from('meja').insert([
-            {'id_cabang': branchId, 'nomor_meja': 'A-01', 'area_meja': 'Indoor (Non-Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
-            {'id_cabang': branchId, 'nomor_meja': 'A-02', 'area_meja': 'Indoor (Non-Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
-            {'id_cabang': branchId, 'nomor_meja': 'SMK-01', 'area_meja': 'Indoor (Smoking)', 'kapasitas': 4, 'status_meja': 'Tersedia'},
-            {'id_cabang': branchId, 'nomor_meja': 'OUT-01', 'area_meja': 'Outdoor', 'kapasitas': 4, 'status_meja': 'Tersedia'},
-          ]);
-        }
-
         final ruanganCheck = await client
             .from('ruangan')
             .select('id_ruangan')
@@ -1083,7 +1137,72 @@ class SupabaseService {
         if (ruanganCheck == null) {
           await client.from('ruangan').insert([
             {'id_cabang': branchId, 'nama_ruangan': 'VIP Hall Room A', 'jenis_ruangan': 'VIP', 'kapasitas_min': 30, 'kapasitas_max': 50, 'deskripsi': 'Ruangan VIP AC eksklusif'},
-            {'id_cabang': branchId, 'nama_ruangan': 'Main Ballroom', 'jenis_ruangan': 'Ballroom', 'kapasitas_min': 50, 'kapasitas_max': 100, 'deskripsi': 'Ballroom utama untuk event besar'},
+          ]);
+        }
+
+        final menuCheck = await client
+            .from('menu')
+            .select('id_menu')
+            .eq('id_cabang', branchId)
+            .limit(1)
+            .maybeSingle();
+
+        if (menuCheck == null) {
+          await client.from('menu').insert([
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Gurame bakar',
+              'kategori_menu': 'Makanan',
+              'deskripsi': 'Ikan gurame segar dibakar dengan bumbu kecap rempah khas Nusantara.',
+              'harga': 145000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Gurame asam manis',
+              'kategori_menu': 'Makanan',
+              'deskripsi': 'Ikan gurame krispi disiram saus asam manis spesial.',
+              'harga': 145000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Udang goreng tepung',
+              'kategori_menu': 'Camilan',
+              'deskripsi': 'Udang pilihan digoreng balut tepung krispi dan gurih.',
+              'harga': 120000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Nasi Liwet',
+              'kategori_menu': 'Makanan',
+              'deskripsi': 'Nasi gurih dimasak dengan santan, rempah, dan teri Medan.',
+              'harga': 55000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Es Teh Manis',
+              'kategori_menu': 'Minuman',
+              'deskripsi': 'Teh melati seduh dingin dengan gula asli.',
+              'harga': 15000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
+            {
+              'id_cabang': branchId,
+              'nama_menu': 'Kopi Susu',
+              'kategori_menu': 'Minuman',
+              'deskripsi': 'Kopi susu gula aren spesial.',
+              'harga': 18000,
+              'stok': 100,
+              'status': 'Tersedia',
+            },
           ]);
         }
       } catch (seedErr) {
