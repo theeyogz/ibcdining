@@ -196,7 +196,8 @@ String _formatRupiah(int value) {
 // ------------------------------------------------------------
 
 class AdminPesananPage extends StatefulWidget {
-  const AdminPesananPage({super.key});
+  final String branch;
+  const AdminPesananPage({super.key, required this.branch});
 
   @override
   State<AdminPesananPage> createState() => _AdminPesananPageState();
@@ -248,7 +249,19 @@ class _AdminPesananPageState extends State<AdminPesananPage> {
     }
 
     try {
-      final rows = await SupabaseService.fetchAdminPickupOrders();
+      final idCabang = await SupabaseService.resolveBranchId(widget.branch);
+      if (idCabang == null) {
+        if (mounted) {
+          setState(() {
+            _orders = [];
+            _isLoading = false;
+            _errorMessage = null;
+          });
+        }
+        return;
+      }
+      final rows =
+      await SupabaseService.fetchAdminPickupOrders(idCabang: idCabang);
       final List<_Order> loaded = [];
 
       for (final row in rows) {

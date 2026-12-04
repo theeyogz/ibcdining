@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -151,13 +152,13 @@ class SupabaseService {
       final fileName = 'profile_${cleanEmail.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}.$ext';
 
       await client.storage.from('avatars').uploadBinary(
-            fileName,
-            bytes,
-            fileOptions: const FileOptions(
-              upsert: true,
-              contentType: 'image/jpeg',
-            ),
-          );
+        fileName,
+        bytes,
+        fileOptions: const FileOptions(
+          upsert: true,
+          contentType: 'image/jpeg',
+        ),
+      );
 
       final String publicUrl = client.storage.from('avatars').getPublicUrl(fileName);
 
@@ -382,12 +383,12 @@ class SupabaseService {
       final row = await client
           .from('artikel_promo')
           .insert({
-            'judul': judul,
-            'deskripsi': deskripsi,
-            'gambar_url': gambarUrl,
-            'kategori': kategori,
-            'status': status,
-          })
+        'judul': judul,
+        'deskripsi': deskripsi,
+        'gambar_url': gambarUrl,
+        'kategori': kategori,
+        'status': status,
+      })
           .select()
           .single();
 
@@ -414,13 +415,13 @@ class SupabaseService {
       final row = await client
           .from('artikel_promo')
           .update({
-            'judul': judul,
-            'deskripsi': deskripsi,
-            'gambar_url': gambarUrl,
-            'kategori': kategori,
-            'status': status,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          })
+        'judul': judul,
+        'deskripsi': deskripsi,
+        'gambar_url': gambarUrl,
+        'kategori': kategori,
+        'status': status,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      })
           .eq('id_artikel', idArtikel)
           .select()
           .single();
@@ -471,13 +472,13 @@ class SupabaseService {
       final fileName = 'menu_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
       await client.storage.from('menu-images').uploadBinary(
-            fileName,
-            bytes,
-            fileOptions: FileOptions(
-              upsert: true,
-              contentType: contentType,
-            ),
-          );
+        fileName,
+        bytes,
+        fileOptions: FileOptions(
+          upsert: true,
+          contentType: contentType,
+        ),
+      );
 
       return client.storage.from('menu-images').getPublicUrl(fileName);
     } catch (e) {
@@ -488,6 +489,7 @@ class SupabaseService {
 
   // MANAJEMEN MENU
 
+  /// Mengambil menu umum dan menu khusus cabang.
   static Future<List<Map<String, dynamic>>> fetchMenus({
     int? idCabang,
     bool tersediaOnly = false,
@@ -499,8 +501,11 @@ class SupabaseService {
     try {
       var query = client.from('menu').select();
 
+      // Jika cabang dipilih, ambil menu umum + menu cabang tersebut.
       if (idCabang != null) {
-        query = query.eq('id_cabang', idCabang);
+        query = query.or(
+          'id_cabang.eq.$idCabang,tipe_menu.eq.umum',
+        );
       }
 
       if (tersediaOnly) {
@@ -516,8 +521,9 @@ class SupabaseService {
     }
   }
 
+  /// Menambahkan menu umum atau menu khusus cabang.
   static Future<Map<String, dynamic>> insertMenu({
-    required int idCabang,
+    required int? idCabang,
     required String namaMenu,
     required String kategori,
     required int harga,
@@ -525,24 +531,38 @@ class SupabaseService {
     String? photo,
     int stok = 0,
     String status = 'Tersedia',
+    String tipeMenu = 'cabang',
   }) async {
     if (!isInitialized) {
       throw Exception('Supabase belum dikonfigurasi.');
     }
 
     try {
+      if (tipeMenu != 'umum' && tipeMenu != 'cabang') {
+        throw Exception('Jenis menu tidak valid.');
+      }
+
+      if (tipeMenu == 'cabang' && idCabang == null) {
+        throw Exception('ID cabang wajib diisi untuk menu cabang.');
+      }
+
+      if (tipeMenu == 'umum' && idCabang != null) {
+        throw Exception('Menu umum tidak boleh memiliki ID cabang.');
+      }
+
       final row = await client
           .from('menu')
           .insert({
-            'id_cabang': idCabang,
-            'nama_menu': namaMenu,
-            'kategori_menu': kategori,
-            'deskripsi': deskripsi,
-            'harga': harga,
-            'foto': photo,
-            'stok': stok,
-            'status': status,
-          })
+        'id_cabang': idCabang,
+        'tipe_menu': tipeMenu,
+        'nama_menu': namaMenu,
+        'kategori_menu': kategori,
+        'deskripsi': deskripsi,
+        'harga': harga,
+        'foto': photo,
+        'stok': stok,
+        'status': status,
+      })
           .select()
           .single();
 
@@ -553,6 +573,7 @@ class SupabaseService {
     }
   }
 
+  /// Mengubah data menu.
   static Future<Map<String, dynamic>> updateMenu({
     required int idMenu,
     String? namaMenu,
@@ -592,6 +613,7 @@ class SupabaseService {
     }
   }
 
+  /// Menghapus menu.
   static Future<void> deleteMenu(int idMenu) async {
     if (!isInitialized) {
       throw Exception('Supabase belum dikonfigurasi.');
@@ -658,7 +680,7 @@ class SupabaseService {
     }
   }
 
-  /// Update status pesanan pickup di database Supabase (misal: 'Pesanan disiapkan', 'Pesanan siap diambil', 'Selesai', 'Dibatalkan')
+  /// Update status pesanan pickup di database Supabase
   static Future<void> updatePickupOrderStatus({
     required int idPickup,
     required String newStatus,
@@ -676,9 +698,7 @@ class SupabaseService {
     }
   }
 
-  // ==========================================
   // MANAJEMEN RESERVASI & DASHBOARD STATS ADMIN
-  // ==========================================
 
   static Future<List<Map<String, dynamic>>> fetchAdminReservations({
     int? idCabang,
@@ -706,19 +726,18 @@ class SupabaseService {
       return rows
           .map((e) => Map<String, dynamic>.from(e as Map))
           .where((r) {
-            final st = (r['status_reservasi'] ?? '').toString().toLowerCase();
-            if (st.contains('selesai')) return false;
+        final st = (r['status_reservasi'] ?? '').toString().toLowerCase();
+        if (st.contains('selesai')) return false;
 
-            if (namaCabang != null && namaCabang.isNotEmpty) {
-              final cMap = r['cabang'] as Map<String, dynamic>?;
-              final cName = cMap?['nama_cabang']?.toString() ?? '';
-              if (cName.isNotEmpty && cName.toLowerCase() != namaCabang.toLowerCase()) {
-                return false;
-              }
-            }
-            return true;
-          })
-          .toList();
+        if (namaCabang != null && namaCabang.isNotEmpty) {
+          final cMap = r['cabang'] as Map<String, dynamic>?;
+          final cName = cMap?['nama_cabang']?.toString() ?? '';
+          if (cName.isNotEmpty && cName.toLowerCase() != namaCabang.toLowerCase()) {
+            return false;
+          }
+        }
+        return true;
+      }).toList();
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchAdminReservations: $e');
       return [];
@@ -726,9 +745,9 @@ class SupabaseService {
   }
 
   static Future<void> updateAdminReservationStatus(
-    int idReservasi,
-    String status,
-  ) async {
+      int idReservasi,
+      String status,
+      ) async {
     if (!isInitialized) return;
 
     try {
@@ -743,9 +762,9 @@ class SupabaseService {
   }
 
   static Future<void> updateAdminEventPaymentStatus(
-    int idReservasi,
-    String statusBayar,
-  ) async {
+      int idReservasi,
+      String statusBayar,
+      ) async {
     if (!isInitialized) return;
 
     try {
@@ -764,9 +783,9 @@ class SupabaseService {
         await client
             .from('pembayaran')
             .update({
-              'status_pembayaran': statusBayar.contains('Lunas') ? 'Berhasil' : 'Pending',
-              'kategori_tagihan': statusBayar.contains('Lunas') ? 'Lunas_100' : 'DP_50',
-            })
+          'status_pembayaran': statusBayar.contains('Lunas') ? 'Berhasil' : 'Pending',
+          'kategori_tagihan': statusBayar.contains('Lunas') ? 'Lunas_100' : 'DP_50',
+        })
             .eq('id_reservasi', idReservasi);
       }
     } catch (e) {
@@ -863,53 +882,64 @@ class SupabaseService {
     }
   }
 
+  /// Laporan cashflow per cabang per hari.
   static Future<Map<String, Map<String, int>>> fetchCashflowReport({
     int rangeDays = 7,
   }) async {
     final result = <String, Map<String, int>>{};
     if (!isInitialized) return result;
 
+    String fmt(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final startStr = fmt(today.subtract(Duration(days: rangeDays - 1)));
+    final todayStr = fmt(today);
+
     try {
-      final now = DateTime.now();
-      final startDate = now.subtract(Duration(days: rangeDays));
+      final rows = await client
+          .from('pembayaran')
+          .select('''
+            jumlah_pembayaran,
+            status_pembayaran,
+            pickup ( tanggal, cabang ( nama_cabang ) ),
+            reservasi ( tanggal_reservasi, cabang ( nama_cabang ) )
+          ''')
+          .eq('status_pembayaran', 'Berhasil')
+          .order('id_pembayaran', ascending: false)
+          .limit(1000);
 
-      final pickupRows = await client
-          .from('pickup')
-          .select('total_harga, tanggal, cabang(nama_cabang)')
-          .gte('tanggal', '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}')
-          .neq('status', 'Dibatalkan');
+      for (final row in rows) {
+        final amount = ((row['jumlah_pembayaran'] as num?) ?? 0).toInt();
 
-      for (final row in pickupRows) {
-        final cabangObj = row['cabang'] as Map<String, dynamic>?;
-        final branchName = cabangObj?['nama_cabang']?.toString() ?? 'Lainnya';
-        final rawTgl = row['tanggal']?.toString() ?? '';
-        final price = ((row['total_harga'] as num?) ?? 0).toInt();
+        final pickup = row['pickup'] as Map<String, dynamic>?;
+        final rsv = row['reservasi'] as Map<String, dynamic>?;
 
-        if (rawTgl.isNotEmpty) {
-          result.putIfAbsent(branchName, () => {});
-          result[branchName]![rawTgl] = (result[branchName]![rawTgl] ?? 0) + price;
+        String rawTgl = '';
+        Map<String, dynamic>? cabangObj;
+
+        if (pickup != null) {
+          rawTgl = pickup['tanggal']?.toString() ?? '';
+          cabangObj = pickup['cabang'] as Map<String, dynamic>?;
+        } else if (rsv != null) {
+          rawTgl = rsv['tanggal_reservasi']?.toString() ?? '';
+          cabangObj = rsv['cabang'] as Map<String, dynamic>?;
+        } else {
+          continue;
         }
-      }
 
-      final rsvRows = await client
-          .from('reservasi')
-          .select('total_estimasi, tanggal_reservasi, cabang(nama_cabang)')
-          .gte('tanggal_reservasi', '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}')
-          .neq('status_reservasi', 'Dibatalkan');
+        if (rawTgl.length < 10) continue;
+        final tgl = rawTgl.substring(0, 10);
+        if (tgl.compareTo(startStr) < 0 || tgl.compareTo(todayStr) > 0) continue;
 
-      for (final row in rsvRows) {
-        final cabangObj = row['cabang'] as Map<String, dynamic>?;
         final branchName = cabangObj?['nama_cabang']?.toString() ?? 'Lainnya';
-        final rawTgl = row['tanggal_reservasi']?.toString() ?? '';
-        final price = ((row['total_estimasi'] as num?) ?? 0).toInt();
-
-        if (rawTgl.isNotEmpty) {
-          result.putIfAbsent(branchName, () => {});
-          result[branchName]![rawTgl] = (result[branchName]![rawTgl] ?? 0) + price;
-        }
+        result.putIfAbsent(branchName, () => {});
+        result[branchName]![tgl] = (result[branchName]![tgl] ?? 0) + amount;
       }
     } catch (e) {
       debugPrint('[SupabaseService] Error fetchCashflowReport: $e');
+      rethrow;
     }
 
     return result;
@@ -995,8 +1025,10 @@ class SupabaseService {
     }
   }
 
-  static Future<int> resolveBranchId(String branchName) async {
-    if (!isInitialized) return 1;
+  /// Mencari id cabang berdasarkan nama. Kalau belum ada, dibuat otomatis.
+  /// Mengembalikan null kalau gagal (TIDAK lagi fallback ke cabang 1).
+  static Future<int?> resolveBranchId(String branchName) async {
+    if (!isInitialized) return null;
 
     try {
       final cleanName = branchName.trim();
@@ -1006,23 +1038,21 @@ class SupabaseService {
           .ilike('nama_cabang', cleanName)
           .maybeSingle();
 
-      int branchId = 1;
+      int branchId;
       if (existing != null) {
-        final val = existing['id_cabang'];
-        if (val is num) branchId = val.toInt();
+        branchId = (existing['id_cabang'] as num).toInt();
       } else {
         final inserted = await client
             .from('cabang')
             .insert({
-              'nama_cabang': cleanName,
-              'alamat_cabang': 'Alamat $cleanName',
-              'no_telp_cabang': '08123456789',
-            })
+          'nama_cabang': cleanName,
+          'alamat_cabang': 'Alamat $cleanName',
+          'no_telp_cabang': '08123456789',
+        })
             .select('id_cabang')
             .single();
 
-        final val = inserted['id_cabang'];
-        if (val is num) branchId = val.toInt();
+        branchId = (inserted['id_cabang'] as num).toInt();
       }
 
       // Auto-seed default tables (meja) and rooms (ruangan) if not present for this branch
@@ -1063,8 +1093,7 @@ class SupabaseService {
       return branchId;
     } catch (e) {
       debugPrint('[SupabaseService] Error resolveBranchId: $e');
+      return null;
     }
-
-    return 1;
   }
 }

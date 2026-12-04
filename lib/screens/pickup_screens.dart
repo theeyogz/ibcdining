@@ -139,6 +139,92 @@ class _PickupViewState extends State<PickupView> {
   }
 
   // ==========================================
+  // PILIH CABANG DARI SUPABASE
+  // ==========================================
+
+  Future<void> _pickBranchFromDb(BuildContext context) async {
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return FutureBuilder<List<dynamic>>(
+          future: SupabaseService.client
+              .from('cabang')
+              .select('nama_cabang, alamat_cabang')
+              .order('id_cabang', ascending: true),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const SizedBox(
+                height: 200,
+                child: Center(
+                  child: CircularProgressIndicator(color: Color(0xFF2E3A34)),
+                ),
+              );
+            }
+
+            if (snapshot.hasError) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Gagal mengambil daftar cabang.',
+                  textAlign: TextAlign.center,
+                ),
+              );
+            }
+
+            final rows = snapshot.data ?? [];
+            if (rows.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Data cabang di database kosong.',
+                  textAlign: TextAlign.center,
+                ),
+              );
+            }
+
+            return SafeArea(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                itemCount: rows.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final row = Map<String, dynamic>.from(rows[index] as Map);
+                  final branchName = row['nama_cabang']?.toString() ?? '';
+                  final alamat = row['alamat_cabang']?.toString() ?? '';
+                  final selected = cartController.branch == branchName;
+
+                  return ListTile(
+                    title: Text(branchName),
+                    subtitle: alamat.isNotEmpty
+                        ? Text(
+                      alamat,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                        : null,
+                    trailing: selected
+                        ? const Icon(Icons.check, color: Color(0xFF2E3A34))
+                        : null,
+                    onTap: () {
+                      cartController.setBranch(branchName);
+                      Navigator.pop(sheetContext);
+                    },
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ==========================================
   // FILTER KATEGORI
   // ==========================================
 
@@ -172,7 +258,7 @@ class _PickupViewState extends State<PickupView> {
                 final branch = cartController.branch;
 
                 return GestureDetector(
-                  onTap: () => showBranchPicker(context),
+                  onTap: () => _pickBranchFromDb(context),
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
