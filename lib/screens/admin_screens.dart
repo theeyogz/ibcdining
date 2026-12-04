@@ -525,10 +525,10 @@ class AdminDashboardPage extends StatefulWidget {
 }
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
-  int _omsetHariIni = 4850000;
-  int _pesananPickupCount = 7;
-  int _reservasiRegularCount = 5;
-  int _reservasiEventCount = 2;
+  int _omsetHariIni = 0;
+  int _pesananPickupCount = 0;
+  int _reservasiRegularCount = 0;
+  int _reservasiEventCount = 0;
   List<Map<String, dynamic>> _recentOrders = [];
   List<Map<String, dynamic>> _recentReservations = [];
   Map<String, dynamic> _areaCapacityData = {};
@@ -766,9 +766,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
   List<Widget> _buildAreaStatusTiles() {
     final defaultAreas = {
-      'Indoor Non-Smoking': {'total': 40, 'terisi': 2},
-      'Indoor Smoking': {'total': 20, 'terisi': 1},
-      'Outdoor Garden': {'total': 30, 'terisi': 2},
+      'Indoor Non-Smoking': {'total': 40, 'terisi': 0},
+      'Indoor Smoking': {'total': 20, 'terisi': 0},
+      'Outdoor Garden': {'total': 30, 'terisi': 0},
     };
 
     final areasToUse = _areaCapacityData.isNotEmpty ? _areaCapacityData : defaultAreas;
