@@ -116,8 +116,6 @@ class ArticleStore extends ChangeNotifier {
   }
 
   // ---------- CREATE / UPDATE / DELETE ----------
-  // Semua method ini melempar exception jika gagal,
-  // supaya UI bisa menampilkan pesan error.
 
   Future<void> addArticle({
     required String title,
@@ -215,8 +213,8 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
 
   String _errorText(Object e) {
     final msg = e.toString().replaceFirst('Exception: ', '');
-    // 42501 = RLS menolak akses (policy belum ditambahkan)
-    if (msg.contains('42501') || msg.toLowerCase().contains('row-level security')) {
+    if (msg.contains('42501') ||
+        msg.toLowerCase().contains('row-level security')) {
       return 'Akses ditolak oleh Supabase (RLS). Pastikan policy admin sudah dibuat.';
     }
     return 'Terjadi kesalahan: $msg';
@@ -333,12 +331,10 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
   }
 
   Widget _buildList(List<ArticleData> articles) {
-    // Loading pertama kali (belum ada data sama sekali)
     if (articleStore.isLoadingAdmin && articleStore.articles.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    // Error dan belum ada data
     if (articleStore.adminError != null && articleStore.articles.isEmpty) {
       return Center(
         child: Column(
@@ -396,11 +392,12 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
   }
 
   // ====================================================
-  // CARD ARTIKEL
+  // CARD ARTIKEL DI DAFTAR ADMIN
   // ====================================================
 
   Widget articleCard(ArticleData article) {
     final isPublished = article.status == ArticleStatus.published;
+    final isPromo = article.category == 'Promo';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 15),
@@ -438,12 +435,25 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    article.category,
-                    style: const TextStyle(
-                      color: Color(0xFF56816A),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
+                  // Badge Kategori (warna dibedakan agar admin mudah memantau)
+                  Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: isPromo
+                          ? const Color(0xFFFFF1E0)
+                          : const Color(0xFFE8F1EC),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      article.category,
+                      style: TextStyle(
+                        color: isPromo
+                            ? const Color(0xFFB45F06)
+                            : const Color(0xFF2E6B4F),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 7),
@@ -507,15 +517,11 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                   child: Row(
                     children: [
                       Icon(
-                        isPublished
-                            ? Icons.visibility_off
-                            : Icons.visibility,
+                        isPublished ? Icons.visibility_off : Icons.visibility,
                       ),
                       const SizedBox(width: 10),
                       Text(
-                        isPublished
-                            ? 'Jadikan Draft'
-                            : 'Publikasikan',
+                        isPublished ? 'Jadikan Draft' : 'Publikasikan',
                       ),
                     ],
                   ),
@@ -551,18 +557,13 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
       }) {
     final isEditing = article != null;
 
-    final titleController =
-    TextEditingController(text: article?.title ?? '');
-
+    final titleController = TextEditingController(text: article?.title ?? '');
     final descriptionController =
     TextEditingController(text: article?.description ?? '');
-
-    final imageController =
-    TextEditingController(text: article?.image ?? '');
+    final imageController = TextEditingController(text: article?.image ?? '');
 
     String category = article?.category ?? 'Artikel';
-    ArticleStatus status =
-        article?.status ?? ArticleStatus.draft;
+    ArticleStatus status = article?.status ?? ArticleStatus.draft;
     bool isSaving = false;
 
     showDialog(
@@ -571,6 +572,8 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            final isPromo = category == 'Promo';
+
             return AlertDialog(
               title: Text(
                 isEditing ? 'Edit Konten' : 'Tambah Konten',
@@ -581,37 +584,8 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TextField(
-                        controller: titleController,
-                        decoration: const InputDecoration(
-                          labelText: 'Judul',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 15),
-
-                      TextField(
-                        controller: descriptionController,
-                        maxLines: 4,
-                        decoration: const InputDecoration(
-                          labelText: 'Deskripsi',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 15),
-
-                      TextField(
-                        controller: imageController,
-                        decoration: const InputDecoration(
-                          labelText: 'URL Gambar',
-                          hintText: 'https://example.com/gambar.jpg',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 15),
-
                       DropdownButtonFormField<String>(
-                        value: category,
+                        initialValue: category,
                         decoration: const InputDecoration(
                           labelText: 'Kategori',
                           border: OutlineInputBorder(),
@@ -636,8 +610,43 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
                       ),
                       const SizedBox(height: 15),
 
+                      TextField(
+                        controller: titleController,
+                        decoration: InputDecoration(
+                          labelText: isPromo ? 'Judul Promo' : 'Judul Artikel',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 15),
+
+                      TextField(
+                        controller: descriptionController,
+                        maxLines: 4,
+                        decoration: InputDecoration(
+                          labelText: isPromo
+                              ? 'Detail / Syarat & Ketentuan Promo'
+                              : 'Isi / Deskripsi Artikel',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 15),
+
+                      TextField(
+                        controller: imageController,
+                        decoration: InputDecoration(
+                          labelText: 'URL Gambar',
+                          hintText: 'https://example.com/gambar.jpg',
+                          helperText: isPromo
+                              ? 'Gunakan gambar melebar (landscape rasio 2:1) agar pas di banner atas.'
+                              : 'Gunakan gambar horizontal untuk tampilan kartu artikel.',
+                          helperMaxLines: 2,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 15),
+
                       DropdownButtonFormField<ArticleStatus>(
-                        value: status,
+                        initialValue: status,
                         decoration: const InputDecoration(
                           labelText: 'Status',
                           border: OutlineInputBorder(),
@@ -787,107 +796,6 @@ class _AdminArtikelPageState extends State<AdminArtikelPage> {
               child: const Text('Hapus'),
             ),
           ],
-        );
-      },
-    );
-  }
-}
-
-// ======================================================
-// WIDGET ARTIKEL UNTUK HOME USER
-// ======================================================
-
-class ArticlePromoCard extends StatelessWidget {
-  final ArticleData data;
-
-  const ArticlePromoCard({
-    super.key,
-    required this.data,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      margin: const EdgeInsets.only(bottom: 15),
-      elevation: 1,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Image.network(
-            data.image,
-            height: 170,
-            width: double.infinity,
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                height: 170,
-                color: Colors.grey.shade200,
-                child: const Center(
-                  child: Icon(Icons.image_not_supported),
-                ),
-              );
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  data.category,
-                  style: const TextStyle(
-                    color: Color(0xFF56816A),
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  data.title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(data.description),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ======================================================
-// WIDGET LIST ARTIKEL UNTUK HOME USER
-// ======================================================
-
-class UserArticleList extends StatelessWidget {
-  const UserArticleList({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: articleStore,
-      builder: (context, child) {
-        final articles = articleStore.publishedArticles;
-
-        if (articles.isEmpty) {
-          return const Center(
-            child: Text('Belum ada artikel atau promo.'),
-          );
-        }
-
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: articles.length,
-          itemBuilder: (context, index) {
-            return ArticlePromoCard(
-              data: articles[index],
-            );
-          },
         );
       },
     );
